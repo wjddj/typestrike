@@ -159,9 +159,17 @@
   };
   GameApp.prototype._renderFireMode = function () {
     var el = this.root.querySelector('#ts-firemode');
-    if (!el) return;
-    el.textContent = this.fireMode === 'input' ? '输入发射' : '自动射击';
-    el.classList.toggle('input', this.fireMode === 'input');
+    if (el) {
+      el.textContent = this.fireMode === 'input' ? '输入发射' : '自动射击';
+      el.classList.toggle('input', this.fireMode === 'input');
+    }
+    // 同步菜单里的模式按钮高亮（无论从入口还是关卡内切换）
+    var self = this;
+    this.root.querySelectorAll('.ts-mode-btn').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.mode === self.fireMode);
+    });
+    var toggle = this.root.querySelector('#ts-mode-toggle');
+    if (toggle) toggle.textContent = this.fireMode === 'auto' ? '⇄ 切输入' : '⇄ 切自动';
   };
   GameApp.prototype._onSequence = function (d) {
     var el = this.root.querySelector('#ts-sequence');
