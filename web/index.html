@@ -53,7 +53,7 @@
         <div class="ts-menu-buttons">
           <button class="ts-btn gold" id="ts-signin"><span class="ico">✓</span> 每日签到</button>
           <button class="ts-btn" id="ts-tasks-btn"><span class="ico">≡</span> 每日任务 <span class="ts-badge" id="ts-task-badge" style="display:none">可领</span></button>
-          <button class="ts-btn" id="ts-spin-btn"><span class="ico">◎</span> 幸运转盘 <span style="margin-left:auto;font-size:11px;color:var(--ts-gold)">抽奖券 <b id="ts-spin-tickets">1</b></span></button>
+          <button class="ts-btn" id="ts-spin-btn"><span class="ico">◎</span> 幸运宝箱 <span style="margin-left:auto;font-size:11px;color:var(--ts-gold)">钥匙 <b id="ts-spin-tickets">1</b></span></button>
           <button class="ts-btn small" id="ts-stamina-btn"><span class="ico">+</span> 看广告 +5 体力（每天5次）</button>
         </div>
       </div>
@@ -98,13 +98,13 @@
     <div id="ts-pet-list" class="ts-scroll"></div>
   </section>
 
-  <!-- 转盘 -->
+  <!-- 幸运宝箱 -->
   <section class="ts-screen" data-screen="spin">
-    <div class="ts-head"><button class="ts-back" data-goto="menu">‹</button><h2>幸运转盘</h2></div>
-    <div class="ts-wheel-wrap">
-      <div class="ts-wheel-pointer"></div>
-      <div class="ts-wheel" id="ts-wheel"><div class="ts-wheel-labels" id="ts-wheel-labels"></div></div>
-      <div class="ts-wheel-hub">GO</div>
+    <div class="ts-head"><button class="ts-back" data-goto="menu">‹</button><h2>幸运宝箱</h2></div>
+    <div class="ts-chest-stage">
+      <div class="ts-chest-glow" id="ts-chest-glow"></div>
+      <div class="ts-chest" id="ts-chest"></div>
+      <div class="ts-chest-hint">点击下方按钮开箱 · 越高品质光效越强</div>
     </div>
     <div id="ts-spin-info" class="ts-scroll"></div>
   </section>
@@ -158,6 +158,15 @@
     </div>
   </div>
 
+  <!-- 奖品弹窗（居中） -->
+  <div id="ts-prize-modal">
+    <div class="ts-prize-card">
+      <div class="ts-prize-title">开箱成功</div>
+      <div class="ts-prize-grid"></div>
+      <button class="ts-btn primary" id="ts-prize-ok">收下</button>
+    </div>
+  </div>
+
   <!-- 难度选择 -->
   <div id="ts-difficulty">
     <div class="ts-diff-card">
@@ -173,6 +182,7 @@
 </div>
 
 <script src="../core/config.js"></script>
+<script src="../core/assets.js"></script>
 <script src="../core/data.js"></script>
 <script src="../core/economy.js"></script>
 <script src="../core/pet.js"></script>

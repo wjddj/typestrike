@@ -131,6 +131,59 @@
     });
   };
 
+  // 按钮点击：极短清脆「哒」
+  AudioEngine.prototype.click = function () {
+    this._tone({ type: 'square', freq: 620, freqEnd: 780, dur: 0.035, vol: 0.09 });
+  };
+
+  // 开箱：木头摩擦 + 上升扫频（蓄力感）
+  AudioEngine.prototype.open = function () {
+    this._noise({ dur: 0.22, vol: 0.16, cutoff: 900, filter: 'bandpass' });
+    this._tone({ type: 'sawtooth', freq: 180, freqEnd: 520, dur: 0.42, vol: 0.14 });
+    var self = this;
+    setTimeout(function () {
+      self._tone({ type: 'triangle', freq: 760, freqEnd: 1180, dur: 0.26, vol: 0.2 });
+      self._noise({ dur: 0.3, vol: 0.22, cutoff: 5200, filter: 'highpass' });
+    }, 260);
+  };
+
+  // 中奖：按品质差异化（0 白 → 5 神话），越高音阶越高、和弦越多、尾音越长
+  AudioEngine.prototype.prize = function (q) {
+    q = Math.max(0, Math.min(5, q | 0));
+    var self = this;
+    var roots = [392, 440, 523, 587, 659, 784];
+    var root = roots[q];
+    var chords = [
+      [1], [1, 1.25], [1, 1.25, 1.5], [1, 1.25, 1.5, 2],
+      [1, 1.25, 1.5, 2, 2.5], [1, 1.25, 1.5, 2, 2.5, 3]
+    ][q];
+    chords.forEach(function (mul, i) {
+      setTimeout(function () {
+        self._tone({ type: q >= 4 ? 'triangle' : 'sine', freq: root * mul, dur: 0.34 + q * 0.05, vol: 0.2 });
+      }, i * 70);
+    });
+    if (q >= 3) this._noise({ dur: 0.5, vol: 0.18, cutoff: 6000, filter: 'highpass' });
+    if (q >= 5) {
+      setTimeout(function () { self._tone({ type: 'sawtooth', freq: root * 4, freqEnd: root * 2, dur: 0.7, vol: 0.16 }); }, 260);
+    }
+  };
+
+  // 金币入袋
+  AudioEngine.prototype.coin = function () {
+    this._tone({ type: 'triangle', freq: 1180, freqEnd: 1560, dur: 0.1, vol: 0.16 });
+    var self = this;
+    setTimeout(function () { self._tone({ type: 'triangle', freq: 1560, dur: 0.1, vol: 0.12 }); }, 70);
+  };
+
+  // 孵化完成：破壳「咔」+ 上行三音
+  AudioEngine.prototype.hatch = function () {
+    this._noise({ dur: 0.12, vol: 0.26, cutoff: 3000, filter: 'highpass' });
+    var self = this;
+    [523, 659, 880].forEach(function (f, i) {
+      setTimeout(function () { self._tone({ type: 'sine', freq: f, dur: 0.2, vol: 0.22 }); }, 90 + i * 90);
+    });
+  };
+
   AudioEngine.prototype.setVolume = function (v) {
     this.volume = v;
     if (this.master) this.master.gain.value = v;

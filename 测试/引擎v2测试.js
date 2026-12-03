@@ -181,6 +181,69 @@ try {
   if (target) h.typeChar(target.text);
   ok('点怪发射后字符怪被击败', h.enemies[0].dead || h.kills > 0);
 
+  // ---------- 最近优先 / 曲线子弹 / 距离唯一 / 错序惩罚 ----------
+  function mkEnemy(text, x, y, extra) {
+    const base = {
+      text: text, x: x, y: y, scale: 1, knock: 0, dead: false, shield: 0,
+      flash: 0, phase: 0, hp: 1, bulletHits: 0, color: '#fff',
+      update: function () {}
+    };
+    if (extra) Object.keys(extra).forEach(function (k) { base[k] = extra[k]; });
+    return base;
+  }
+
+  console.log('== 最近目标选择 ==');
+  let n1 = newEngine();
+  n1.enemies = [mkEnemy('1', n1.player.x - 200, 120), mkEnemy('2', n1.player.x + 30, n1.player.y - 60)];
+  const near1 = n1._nearestEnemy(n1.player.x, n1.player.y);
+  ok('选出距离最近的敌人', near1 && near1.text === '2');
+
+  n1.enemies = [mkEnemy('3', n1.player.x, n1.player.y - 100), mkEnemy('4', n1.player.x, n1.player.y - 100)];
+  const near2 = n1._nearestEnemy(n1.player.x, n1.player.y);
+  ok('距离并列时有确定结果', !!near2);
+
+  console.log('== 曲线追踪子弹 ==');
+  let c1 = newEngine();
+  c1.enemies = [mkEnemy('9', c1.player.x + 140, c1.player.y - 260)];
+  c1._shootTimer = 0;
+  c1._update(0.016);
+  ok('自动射击生成子弹', c1.bullets.length > 0);
+  ok('子弹锁定最近目标', c1.bullets[0].target === c1.enemies[0]);
+  const b0 = c1.bullets[0];
+  for (let i = 0; i < 12; i++) c1._update(0.016);
+  ok('子弹向目标横向偏移（走曲线）', b0.x > c1.player.x + 1);
+  ok('子弹沿曲线爬升', b0.y < c1.player.y - 10);
+
+  console.log('== 生成间距唯一 ==');
+  let u1 = newEngine();
+  u1.enemies = [mkEnemy('A', 120, 100), mkEnemy('B', 320, 220)];
+  let gapOk = true;
+  for (let i = 0; i < 30; i++) {
+    const x = u1._uniqueX(60, u1.W - 60);
+    const d1 = Math.abs(x - 120), d2 = Math.abs(x - 320);
+    if (Math.min(d1, d2) < TS.config.TUNING.minSpawnGap) gapOk = false;
+  }
+  ok('新怪与已有怪保持最小间距', gapOk);
+
+  console.log('== 输错只惩罚最近序列怪 ==');
+  let s1 = newEngine();
+  s1.enemies = [
+    mkEnemy('7', s1.player.x - 220, 80, { sequence: ['7', '1'], seqIndex: 1, wrongShield: 0 }),
+    mkEnemy('8', s1.player.x + 20, s1.player.y - 70, { sequence: ['8', '2'], seqIndex: 1, wrongShield: 0 })
+  ];
+  s1.typeChar('Z');
+  const far = s1.enemies[0], nearSeq = s1.enemies[1];
+  ok('最近序列怪被重置', nearSeq.seqIndex === 0 && nearSeq.wrongShield === 1);
+  ok('较远序列怪不受牵连', far.seqIndex === 1 && far.wrongShield === 0);
+
+  console.log('== 难度传字符串也不产生 NaN ==');
+  let s2 = newEngine();
+  s2.start({ difficulty: 'easy', charPool: ['1'], mode: 'level' });
+  ok('字符串难度被归一化为对象', s2.difficulty && s2.difficulty.maxMiss === 5);
+  ok('容错不是 NaN', !isNaN(s2.maxMiss));
+  s2._afterKill(1, false, '1');
+  ok('击杀后分数是数字', typeof s2.score === 'number' && !isNaN(s2.score));
+
 } catch (err) {
   fail++;
   console.log('EXCEPTION: ' + err.message + '\n' + err.stack);

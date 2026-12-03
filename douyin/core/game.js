@@ -27,7 +27,34 @@
     this.pendingResult = null;
     this._bindEngine();
     this._syncEngineStats();
+    this._bindGlobalAudio();
   }
+
+  // 全局按钮点击音效：任何按钮/可点元素点击都发声（用户 2026-12-03 要求）
+  GameApp.prototype._bindGlobalAudio = function () {
+    var self = this;
+    if (!this.root || !this.root.addEventListener) return;
+    this.root.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      if (!t.closest('button, .ts-tab, .ts-cand, .ts-level, .ts-claim, [data-act], [data-stat], [data-eq], [data-goto]')) return;
+      if (t.disabled) return;
+      self._sfx(function (a) { a.click(); });
+    }, true);
+    // 首次交互恢复音频上下文（移动端浏览器策略）
+    var unlock = function () {
+      if (self.engine && self.engine.audio) self.engine.audio.resume();
+    };
+    this.root.addEventListener('pointerdown', unlock, { once: true });
+  };
+
+  // 安全播放音效：引擎或音频不可用时静默跳过
+  GameApp.prototype._sfx = function (fn) {
+    try {
+      var a = this.engine && this.engine.audio;
+      if (a && a.enabled !== false) fn(a);
+    } catch (e) { /* 音效失败不影响玩法 */ }
+  };
 
   // 把角色最终属性 + 武器特效 + 出战宠同步给引擎
   GameApp.prototype._syncEngineStats = function () {
@@ -102,6 +129,8 @@
   };
 
   GameApp.prototype.startLevel = function (chapterId, levelIndex, difficulty) {
+    if (typeof difficulty === 'string') difficulty = CFG.DIFFICULTY[difficulty] || CFG.DIFFICULTY.easy;
+    if (!difficulty) difficulty = CFG.DIFFICULTY.easy;
     if (!this._payStamina('level')) return;
     this.currentLevel = { chapterId: chapterId, levelIndex: levelIndex };
     this.currentDifficulty = difficulty;
@@ -440,7 +469,7 @@
     sweepBar.className = 'ts-sweep-bar';
     var left = TS.Economy.sweepLeft(p);
     sweepBar.innerHTML = '<span>扫荡剩余 <b>' + left + '</b>/' + TS.Economy.sweepLimit(p) + ' 次</span>' +
-      '<button class="ts-btn small" id="ts-sweep-ad">看广告 +1 次（每天最多5次）</button>';
+      '<button class="ts-btn small" id="ts-sweep-ad" title="看广告后额外 +1 次扫荡，每天最多 5 次">看广告 +1 次</button>';
     box.appendChild(sweepBar);
     var self2 = this;
     sweepBar.querySelector('#ts-sweep-ad').onclick = function () {
@@ -625,6 +654,17 @@
         btn.className = 'ts-claim';
         btn.onclick = function () { self._claimTask(task.key, false); };
         div.appendChild(btn);
+      } else if (!task.done) {
+        // 未完成：给一个「去完成」跳转按钮（用户 2026-12-03 要求）
+        var go = document.createElement('button');
+        go.className = 'ts-go';
+        go.textContent = '去完成 ›';
+        go.onclick = function () {
+          if (task.key === 'hard') self._toast('进入关卡后选择「困难」模式');
+          if (task.key === 'kills' || task.key === 'combo') self._toast('开一局闯关即可累计');
+          self.showScreen(task.key === 'daily' ? 'daily' : 'levels');
+        };
+        div.appendChild(go);
       }
       box.appendChild(div);
     });
@@ -637,6 +677,9 @@
       div.innerHTML = '<span>' + task.name + '</span><span class="ts-claimed">已领 +' + task.reward + '金币</span>';
       claimedBox && claimedBox.appendChild(div);
     });
+    if (claimedBox && !claimedBox.children.length) {
+      claimedBox.innerHTML = '<div class="ts-task-empty">还没有已领取的任务</div>';
+    }
     // 一键领取按钮
     var allBtn = this.root.querySelector('#ts-claim-all');
     if (allBtn) {
@@ -671,9 +714,14 @@
     if (!box) return;
     var p = this.profile;
     var self = this;
+    var A = TS.Assets;
     TS.Economy.recover(p);
+    var EGQ = { common: 1, rare: 2, epic: 3 };
     var html = '';
-    html += '<div class="ts-pet-head">食物 <b>' + p.food + '</b> · 技能书 <b>' + (p.skillBooks || 0) + '</b> · 蛋 <b>' + p.eggs.length + '</b></div>';
+    html += '<div class="ts-pet-head">' +
+      A.iconSvg('food') + ' 食物 <b>' + p.food + '</b> · ' +
+      A.iconSvg('book') + ' 技能书 <b>' + (p.skillBooks || 0) + '</b> · ' +
+      A.iconSvg('egg') + ' 蛋 <b>' + p.eggs.length + '</b></div>';
 
     // 蛋区
     if (p.eggs.length) {
@@ -682,8 +730,11 @@
         var ready = TS.Pet.eggReady(p, egg);
         var remain = TS.Pet.eggRemainMs(p, egg);
         var txt = ready ? '可孵化' : Math.ceil(remain / 60000) + ' 分钟';
-        html += '<div class="ts-egg"><span>' + TS.data.EGGS[egg.tier].name + '</span>' +
-          '<span>' + txt + '</span>' +
+        var q = EGQ[egg.tier] != null ? EGQ[egg.tier] : 1;
+        html += '<div class="ts-egg' + (ready ? ' ready' : '') + '">' +
+          '<div class="ts-egg-art">' + A.eggSvg(q) + '</div>' +
+          '<div class="ts-egg-info"><b>' + TS.data.EGGS[egg.tier].name + '</b>' +
+          '<small>' + (ready ? '可以孵化了' : txt + ' 后孵化') + '</small></div>' +
           (ready ? '<button data-act="hatch" data-i="' + i + '">孵化</button>'
                  : '<button data-act="speed" data-i="' + i + '">看广告加速</button>') + '</div>';
       });
@@ -691,18 +742,23 @@
 
     // 宠物区
     html += '<h4>我的宠物 (' + p.pets.length + ')</h4>';
-    if (!p.pets.length) html += '<div class="ts-empty">还没有宠物，去转盘点抽宠物蛋吧</div>';
+    if (!p.pets.length) html += '<div class="ts-empty">还没有宠物，去幸运宝箱抽宠物蛋吧</div>';
     p.pets.forEach(function (pet, i) {
       var q = TS.data.QUALITY[pet.q];
       var active = (p.activePets || []).indexOf(pet.id) >= 0 ? '出战中' : '';
+      var skillHtml = pet.skills.map(function (s) {
+        var nm = TS.data.SKILL_BY_ID[s] ? TS.data.SKILL_BY_ID[s].name : s;
+        return '<span class="ts-skill-chip">' + A.skillIcon(s) + nm + '</span>';
+      }).join('');
       html += '<div class="ts-pet" style="border-color:' + q.color + '">' +
-        '<div class="ts-pet-title" style="color:' + q.color + '">' + q.name + '宠 Lv.' + pet.level +
-        ' <small>' + active + '</small></div>' +
+        '<div class="ts-pet-art" style="--qc:' + q.color + '">' + A.petSvg(pet.q) + '</div>' +
+        '<div class="ts-pet-main">' +
+        '<div class="ts-pet-title" style="color:' + q.color + '">' + q.name + '·' + A.petName(pet.q) +
+        ' <small>Lv.' + pet.level + ' ' + active + '</small></div>' +
+        '<div class="ts-pet-desc">' + A.petDesc(pet.q) + '</div>' +
         '<div class="ts-pet-stats">攻' + pet.stats.atk + ' 防' + pet.stats.def + ' 血' + pet.stats.hp +
         ' 暴' + Math.round(pet.stats.crit * 100) + '% 技' + pet.stats.skill + '</div>' +
-        '<div class="ts-pet-skills">' + pet.skills.map(function (s) {
-          return TS.data.SKILL_BY_ID[s] ? TS.data.SKILL_BY_ID[s].name : s;
-        }).join(' · ') + '</div>' +
+        '<div class="ts-pet-skills">' + (skillHtml || '<span class="ts-pet-tip">无技能</span>') + '</div>' +
         (pet.points > 0 ? '<div class="ts-pet-tip">待分配属性点 ' + pet.points + '</div>' : '') +
         '<div class="ts-pet-acts">' +
         '<button data-act="feed" data-i="' + i + '">喂食</button>' +
@@ -710,7 +766,7 @@
         '<button data-act="skill" data-i="' + i + '">刷技能</button>' +
         '<button data-act="active" data-i="' + i + '">出战</button>' +
         '<button data-act="synth" data-i="' + i + '">合成</button>' +
-        '</div></div>';
+        '</div></div></div>';
     });
     box.innerHTML = html;
 
@@ -725,7 +781,8 @@
     if (act === 'hatch') {
       var r = TS.Pet.hatch(p, i);
       if (!r.ok) { this._toast('孵化失败'); return; }
-      this._toast('孵出 ' + TS.data.QUALITY[r.quality].name + ' 宠物！');
+      this._sfx(function (a) { a.hatch(); });
+      this._toast('孵出 ' + TS.data.QUALITY[r.quality].name + '·' + TS.Assets.petName(r.quality) + '！');
       TS.Growth.recalc(p);
     } else if (act === 'speed') {
       this.platform.showRewarded(TS.Platform.adId('hatch', this.platform.name), '孵化加速')
@@ -794,66 +851,46 @@
     this._renderPets();
   };
 
-  // ---------- v2：转盘页 ----------
-  // 转盘扇区：8 格，颜色与奖池对应（装备占比高）
-  GameApp.prototype._wheelSectors = function () {
-    return [
-      { kind: 'equipment', label: '装备', color: '#60a5fa' },
-      { kind: 'coins', label: '金币', color: '#fbbf24' },
-      { kind: 'egg', label: '宠物蛋', color: '#4ade80' },
-      { kind: 'equipment', label: '装备', color: '#818cf8' },
-      { kind: 'doubleCard', label: '翻倍卡', color: '#e879f9' },
-      { kind: 'coins', label: '金币', color: '#fcd34d' },
-      { kind: 'equipment', label: '装备', color: '#38bdf8' },
-      { kind: 'stamina', label: '体力', color: '#f87171' }
-    ];
-  };
-
+  // ---------- 幸运宝箱（原转盘，用户 2026-12-03 改为宝箱开箱） ----------
   GameApp.prototype._renderSpin = function () {
     var box = this.root.querySelector('#ts-spin-info');
     if (!box) return;
     var p = this.profile;
     var tickets = TS.Economy.spinTickets(p);
-    box.innerHTML =
-      '<div class="ts-spin-card"><h3>幸运转盘</h3>' +
-      '<p>金币 <b>' + p.coins + '</b> · 抽奖券 <b id="ts-spin-tickets2">' + tickets + '</b> 张（券优先免费抽）</p>' +
-      '<p class="ts-pity">保底：10连必出蓝品以上 · 50抽未出金第51抽必出金</p>' +
-      '<div class="ts-spin-btns">' +
-      '<button class="ts-btn primary" id="ts-spin1">单抽 · 100金币 / 1券</button>' +
-      '<button class="ts-btn gold" id="ts-spin10">十连抽 · 900金币</button>' +
-      '<button class="ts-btn" id="ts-spin-ad">看广告 +1 抽奖券（每天最多5次）</button>' +
-      '</div><div id="ts-spin-result"></div></div>';
-    // 转盘扇区标签
-    var labels = this.root.querySelector('#ts-wheel-labels');
-    var wheel = this.root.querySelector('#ts-wheel');
-    if (labels && wheel) {
-      var sectors = this._wheelSectors();
-      var css = sectors.map(function (s, i) {
-        return s.color + ' ' + (i * 45) + 'deg ' + ((i + 1) * 45) + 'deg';
-      }).join(',');
-      wheel.style.background = 'conic-gradient(' + css + ')';
-      labels.innerHTML = sectors.map(function (s, i) {
-        return '<span class="ts-wheel-label" style="transform:rotate(' + (i * 45 + 22.5) + 'deg) translateY(-58px) rotate(' + (-i * 45 - 22.5) + 'deg)">' + s.label + '</span>';
-      }).join('');
+    var chest = this.root.querySelector('#ts-chest');
+    if (chest) {
+      chest.className = 'ts-chest';
+      chest.innerHTML = TS.Assets.chestSvg(false);
     }
+    var glow = this.root.querySelector('#ts-chest-glow');
+    if (glow) glow.classList.remove('on');
+    box.innerHTML =
+      '<div class="ts-spin-card"><h3>幸运宝箱</h3>' +
+      '<p>金币 <b id="ts-coin-inline">' + p.coins + '</b> · 钥匙 <b id="ts-spin-tickets2">' + tickets + '</b> 把（有钥匙优先免费开）</p>' +
+      '<p class="pity">保底：十连必出蓝品以上 · 50 次未出金第 51 次必出金</p>' +
+      '<div class="ts-spin-btns">' +
+      '<button class="ts-btn primary" id="ts-spin1">开 1 箱<span class="ts-btn-sub">100 金币 或 1 钥匙</span></button>' +
+      '<button class="ts-btn gold" id="ts-spin10">连开 10 箱<span class="ts-btn-sub">900 金币 · 省 100</span></button>' +
+      '<button class="ts-btn wide" id="ts-spin-ad">看广告 +1 钥匙<span class="ts-btn-sub">每天最多 5 次</span></button>' +
+      '</div></div>';
     var self = this;
     document.getElementById('ts-spin1').onclick = function () { self._startSpin(1); };
     document.getElementById('ts-spin10').onclick = function () { self._startSpin(10); };
     document.getElementById('ts-spin-ad').onclick = function () {
-      self.platform.showRewarded(TS.Platform.adId('spin', self.platform.name), '增加抽奖机会')
+      self.platform.showRewarded(TS.Platform.adId('spin', self.platform.name), '增加钥匙')
         .then(function (ok) {
           if (!ok) return;
           var r = TS.Economy.watchSpinChance(self.profile);
-          if (!r.ok) { self._toast('今日抽奖广告次数已用完'); return; }
+          if (!r.ok) { self._toast('今日钥匙广告次数已用完'); return; }
           self.storage.saveProfile(self.profile);
-          self._toast('抽奖券 +1（现有 ' + r.tickets + ' 张）');
+          self._toast('钥匙 +1（现有 ' + r.tickets + ' 把）');
           self._renderSpin();
           self._renderMenu();
         });
     };
   };
 
-  // 转盘旋转动画：转到首个中奖结果对应扇区，停稳后弹跳展示
+  // 开箱：摇晃 → 开盖 → 光柱 → 奖品弹窗（按品质不同音效）
   GameApp.prototype._startSpin = function (n) {
     var self = this;
     var p = this.profile;
@@ -867,85 +904,99 @@
     this.storage.saveProfile(p);
     this._syncEngineStats();
 
-    var wheel = this.root.querySelector('#ts-wheel');
-    var sectors = this._wheelSectors();
-    var first = r.results[0];
-    var targetIdx = 0;
-    for (var i = 0; i < sectors.length; i++) {
-      if (sectors[i].kind === first.kind) { targetIdx = i; break; }
-    }
-    // 指针在正上方(0deg)，扇区 i 中心在 i*45+22.5deg。旋转角 = 360*圈数 + (360 - 中心角)
-    var center = targetIdx * 45 + 22.5;
-    var delta = (360 - center) % 360;
-    var spinTurns = 5 + Math.floor(Math.random() * 2);
-    var targetDeg = spinTurns * 360 + delta;
-    if (wheel) {
-      this._wheelDeg = (this._wheelDeg || 0) + targetDeg;
-      wheel.style.transition = 'transform 3s cubic-bezier(0.12, 0.72, 0.12, 1)';
-      wheel.style.transform = 'rotate(' + this._wheelDeg + 'deg)';
-    }
-    var resultBox = this.root.querySelector('#ts-spin-result');
-    if (resultBox) resultBox.innerHTML = '<div class="ts-spin-spinning">转盘旋转中…</div>';
-    var self2 = this;
+    var chest = this.root.querySelector('#ts-chest');
+    var glow = this.root.querySelector('#ts-chest-glow');
+    var btns = this.root.querySelectorAll('.ts-spin-btns button');
+    for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+
+    if (chest) chest.classList.add('shaking');
+    this._sfx(function (a) { a.click(); });
+
     setTimeout(function () {
-      self2._showSpinResults(r.results);
-      self2._renderMenu();
-      var t2 = self2.root.querySelector('#ts-spin-tickets2');
-      if (t2) t2.textContent = TS.Economy.spinTickets(self2.profile);
-    }, 3100);
+      if (chest) {
+        chest.classList.remove('shaking');
+        chest.classList.add('open');
+        chest.innerHTML = TS.Assets.chestSvg(true);
+      }
+      if (glow) glow.classList.add('on');
+      self._sfx(function (a) { a.open(); });
+    }, 620);
+
+    setTimeout(function () {
+      self._showPrizeModal(r.results);
+      self._renderMenu();
+    }, 1250);
   };
 
-  // 展示抽奖结果：弹跳动画
-  GameApp.prototype._showSpinResults = function (results) {
-    var box = this.root.querySelector('#ts-spin-result');
-    if (!box) return;
-    var self = this;
-    var lines = results.map(function (x) {
-      if (x.kind === 'equipment') return TS.data.QUALITY[x.quality].name + TS.data.EQUIPMENT.partName[x.part];
-      if (x.kind === 'egg') return TS.data.EGGS[x.tier].name;
-      if (x.kind === 'doubleCard') return '胜利翻倍卡';
-      if (x.kind === 'coins') return '金币+' + x.amount;
-      if (x.kind === 'stamina') return '体力+' + x.amount;
-      return x.kind;
-    });
-    box.innerHTML = '<div class="ts-spin-draws">' + lines.map(function (l, i) {
-      return '<span class="ts-prize" style="animation-delay:' + (i * 80) + 'ms">' + l + '</span>';
-    }).join('') + '</div>';
-    this._toast('抽奖完成！');
-  };
-
-  // 兼容旧调用名：_doSpin 现在走动画流程
-  GameApp.prototype._doSpin = function (n, free) {
-    if (free) {
-      // 免费单抽旧入口：转为消耗一张券
-      TS.Economy.useSpinTicket(this.profile);
+  // 奖品视图：图标 + 名称 + 数量 + 品质等级（用于音效）
+  GameApp.prototype._prizeView = function (x) {
+    var EGQ = { common: 1, rare: 2, epic: 3 };
+    if (x.kind === 'equipment') {
+      return {
+        icon: TS.Assets.gearIcon(x.part),
+        name: TS.data.QUALITY[x.quality].name + TS.data.EQUIPMENT.partName[x.part],
+        qty: 'Lv.' + (x.level || 1),
+        q: x.quality,
+        color: TS.data.QUALITY[x.quality].color
+      };
     }
+    if (x.kind === 'egg') {
+      var q = EGQ[x.tier] != null ? EGQ[x.tier] : 1;
+      return {
+        icon: TS.Assets.eggSvg(q),
+        name: TS.data.EGGS[x.tier].name,
+        qty: '×1',
+        q: q,
+        color: TS.Assets.QCOLOR[q]
+      };
+    }
+    if (x.kind === 'doubleCard') {
+      return { icon: TS.Assets.iconSvg('card'), name: '胜利翻倍卡', qty: '×1', q: 3, color: '#e879f9' };
+    }
+    if (x.kind === 'coins') {
+      return { icon: TS.Assets.iconSvg('coin'), name: '金币', qty: '+' + x.amount, q: 1, color: '#fbbf24' };
+    }
+    if (x.kind === 'stamina') {
+      return { icon: TS.Assets.iconSvg('stamina'), name: '体力', qty: '+' + x.amount, q: 1, color: '#22d3ee' };
+    }
+    return { icon: TS.Assets.iconSvg('crit'), name: String(x.kind), qty: '', q: 0, color: '#94a3b8' };
+  };
+
+  // 奖品弹窗：居中显示，逐个弹跳，按最高品质播放中奖音效
+  GameApp.prototype._showPrizeModal = function (results) {
+    var self = this;
+    var modal = this.root.querySelector('#ts-prize-modal');
+    if (!modal) { this._toast('开箱完成！'); return; }
+    var views = results.map(function (r) { return self._prizeView(r); });
+    var topQ = 0;
+    views.forEach(function (v) { if (v.q > topQ) topQ = v.q; });
+    var title = topQ >= 4 ? '金光闪闪！' : (views.length > 1 ? '连开 ' + views.length + ' 箱' : '开箱成功');
+    var grid = views.map(function (v, i) {
+      return '<div class="ts-prize-item" style="--pc:' + v.color + ';animation-delay:' + (i * 90) + 'ms">' +
+        '<div class="ts-prize-icon">' + v.icon + '</div>' +
+        '<div class="ts-prize-name">' + v.name + '</div>' +
+        '<div class="ts-prize-qty">' + v.qty + '</div></div>';
+    }).join('');
+    modal.querySelector('.ts-prize-title').textContent = title;
+    modal.querySelector('.ts-prize-title').style.color = TS.Assets.QCOLOR[topQ] || '#fbbf24';
+    modal.querySelector('.ts-prize-grid').innerHTML = grid;
+    // 超过 6 件改用紧凑 5 列布局，避免第 4 行被按钮压住
+    var gridEl = modal.querySelector('.ts-prize-grid');
+    gridEl.classList.toggle('many', views.length > 6);
+    modal.classList.add('active');
+    this._sfx(function (a) { a.prize(topQ); });
+    var ok = modal.querySelector('#ts-prize-ok');
+    ok.onclick = function () {
+      modal.classList.remove('active');
+      self._sfx(function (a) { a.click(); });
+      self._renderSpin();
+    };
+  };
+
+  // 兼容旧调用名：_doSpin 走开箱动画流程
+  GameApp.prototype._doSpin = function (n, free) {
+    if (free) TS.Economy.useSpinTicket(this.profile);
     this._startSpin(n);
-  };
-
-  GameApp.prototype._doSpin = function (n, free) {
-    var self = this;
-    var p = this.profile;
-    // 免费单抽：临时加 100 金币再抽，等价于不扣
-    if (free) p.coins += 100;
-    var r = TS.Economy.spin(p, n);
-    if (!r.ok) { this._toast('金币不足'); if (free) p.coins -= 100; return; }
-    var box = this.root.querySelector('#ts-spin-result');
-    if (box) {
-      var lines = r.results.map(function (x) {
-        if (x.kind === 'equipment') return TS.data.QUALITY[x.quality].name + TS.data.EQUIPMENT.partName[x.part];
-        if (x.kind === 'egg') return TS.data.EGGS[x.tier].name;
-        if (x.kind === 'doubleCard') return '胜利翻倍卡';
-        if (x.kind === 'coins') return '金币+' + x.amount;
-        if (x.kind === 'stamina') return '体力+' + x.amount;
-        return x.kind;
-      });
-      box.innerHTML = '<div class="ts-spin-draws">' + lines.map(function (l) { return '<span>' + l + '</span>'; }).join('') + '</div>';
-    }
-    this.storage.saveProfile(p);
-    this._syncEngineStats();
-    this._toast('抽奖完成！');
-    this._renderSpin();
   };
 
   // ---------- v2：装备页 ----------
@@ -961,12 +1012,15 @@
       var equipped = (p.equipped || []).indexOf(eq.id) >= 0;
       var skillName = eq.skill ? (self._skillName(eq.skill) || eq.skill) : '无技能';
       html += '<div class="ts-gear" style="border-color:' + q.color + '">' +
-        '<div style="color:' + q.color + '">' + q.name + TS.data.EQUIPMENT.partName[eq.part] +
-        ' Lv.' + eq.level + (equipped ? ' [已装备]' : '') + '</div>' +
+        '<div class="ts-gear-art" style="--qc:' + q.color + '">' + TS.Assets.gearIcon(eq.part) + '</div>' +
+        '<div class="ts-gear-main">' +
+        '<div class="ts-gear-title" style="color:' + q.color + '">' + q.name + TS.data.EQUIPMENT.partName[eq.part] +
+        ' Lv.' + eq.level + (equipped ? ' <small class="ts-on">已装备</small>' : '') + '</div>' +
         '<div class="ts-gear-stats">攻+' + eq.atk + ' 防+' + eq.def + ' 血+' + eq.hp +
         ' 暴+' + Math.round(eq.crit * 100) + '% 技+' + eq.skillPower + '</div>' +
-        '<div class="ts-gear-skill">技能：' + skillName + '</div>' +
-        '<button data-eq="' + eq.id + '">' + (equipped ? '卸下' : '装备') + '</button></div>';
+        '<div class="ts-gear-skill">' + (eq.skill ? TS.Assets.skillIcon(eq.skill) : '') +
+        ' 技能：' + skillName + '</div>' +
+        '<button data-eq="' + eq.id + '">' + (equipped ? '卸下' : '装备') + '</button></div></div>';
     });
     box.innerHTML = html;
     box.querySelectorAll('button[data-eq]').forEach(function (btn) {
@@ -986,23 +1040,44 @@
     return found ? found.name : null;
   };
 
-  // ---------- v2：成长页 ----------
+  // ---------- v2：成长页（带进度条与 +1 动画） ----------
   GameApp.prototype._renderGrowth = function () {
     var box = this.root.querySelector('#ts-growth-info');
     if (!box) return;
     var p = this.profile;
     var s = p.playerStats;
     var f = s.final;
+    var need = TS.data.GROWTH.expFor(s.level);
+    var pct = Math.max(0, Math.min(100, Math.round(s.exp / need * 100)));
+    var maxV = Math.max(f.atk, f.def, f.hp, 1);
+    function bar(label, val, ratio, color, text) {
+      return '<div class="ts-attr">' +
+        '<span class="ts-attr-k">' + label + '</span>' +
+        '<div class="ts-bar small"><i style="width:' + Math.round(ratio * 100) + '%;background:' + color + '"></i></div>' +
+        '<span class="ts-attr-v">' + text + '</span></div>';
+    }
     box.innerHTML =
-      '<div class="ts-growth-card"><h3>角色成长 Lv.' + s.level + '</h3>' +
-      '<p>经验 ' + s.exp + '/' + TS.data.GROWTH.expFor(s.level) + ' · 可分配属性点 <b>' + s.points + '</b></p>' +
-      '<div class="ts-growth-stats">攻击 ' + f.atk + ' · 防御 ' + f.def + ' · 生命 ' + f.hp +
-      ' · 暴击 ' + Math.round(f.crit * 100) + '% · 技能强度 ' + f.skill + '</div>' +
+      '<div class="ts-growth-card">' +
+      '<div class="ts-growth-head"><h3>角色成长 Lv.' + s.level + '</h3>' +
+      '<span class="ts-lv-badge">可分配 ' + s.points + ' 点</span></div>' +
+      '<div class="ts-exp-row"><span>经验</span><b>' + s.exp + ' / ' + need + '</b></div>' +
+      '<div class="ts-bar exp"><i class="ts-exp-fill" style="width:0%" data-w="' + pct + '"></i>' +
+      '<em>' + pct + '%</em></div>' +
+      bar('攻击', f.atk, f.atk / maxV, 'linear-gradient(90deg,#f87171,#fb923c)', f.atk) +
+      bar('防御', f.def, f.def / maxV, 'linear-gradient(90deg,#38bdf8,#22d3ee)', f.def) +
+      bar('生命', f.hp, f.hp / maxV, 'linear-gradient(90deg,#4ade80,#22c55e)', f.hp) +
+      bar('暴击', f.crit, Math.min(1, f.crit / 0.5), 'linear-gradient(90deg,#fbbf24,#fde047)', Math.round(f.crit * 100) + '%') +
+      bar('技能强度', f.skill, Math.min(1, f.skill / 2), 'linear-gradient(90deg,#c084fc,#e879f9)', f.skill) +
       '<p class="ts-pity">每级给 3 点 · 攻击+2 / 防御+2 / 生命+10 / 暴击+0.5% / 技能+1%</p>' +
       '<div class="ts-growth-btns">' +
-      '<button data-stat="atk">攻击 +</button><button data-stat="def">防御 +</button>' +
-      '<button data-stat="hp">生命 +</button><button data-stat="crit">暴击 +</button>' +
-      '<button data-stat="skill">技能 +</button></div></div>';
+      '<button data-stat="atk" data-gain="+2">攻击 +</button><button data-stat="def" data-gain="+2">防御 +</button>' +
+      '<button data-stat="hp" data-gain="+10">生命 +</button><button data-stat="crit" data-gain="+0.5%">暴击 +</button>' +
+      '<button data-stat="skill" data-gain="+1%">技能 +</button></div></div>';
+    // 经验条增长动画
+    var fill = box.querySelector('.ts-exp-fill');
+    if (fill) {
+      setTimeout(function () { fill.style.width = fill.dataset.w + '%'; }, 60);
+    }
     var self = this;
     box.querySelectorAll('button[data-stat]').forEach(function (btn) {
       btn.onclick = function () {
@@ -1011,9 +1086,23 @@
         self.storage.saveProfile(p);
         self._syncEngineStats();
         self._renderGrowth();
-        self._toast('属性已提升');
+        self._floatPlus(btn, btn.dataset.gain);
+        self._sfx(function (a) { a.coin(); });
       };
     });
+  };
+
+  // 属性 +N 上浮动画
+  GameApp.prototype._floatPlus = function (el, text) {
+    if (!el || !el.parentNode) return;
+    var host = el.parentNode;
+    if (host.querySelector('.ts-plus1')) return;
+    var s = document.createElement('span');
+    s.className = 'ts-plus1';
+    s.textContent = text;
+    host.style.position = 'relative';
+    host.appendChild(s);
+    setTimeout(function () { if (s.parentNode) s.parentNode.removeChild(s); }, 900);
   };
 
   GameApp.prototype._toast = function (msg) {

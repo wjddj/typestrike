@@ -3,6 +3,7 @@
  * 加载顺序：核心 → 平台适配 → 小游戏UI → 启动
  */
 require('./core/config.js');
+require('./core/assets.js');
 require('./core/data.js');
 require('./core/economy.js');
 require('./core/pet.js');

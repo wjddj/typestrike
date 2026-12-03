@@ -141,6 +141,8 @@
   };
 
   MiniApp.prototype._clickButton = function (x, y) {
+    // 开箱结果弹窗：点击任意处关闭
+    if (this._modal) { this._modal = null; return; }
     for (var i = 0; i < this.buttons.length; i++) {
       var b = this.buttons[i];
       if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
@@ -197,7 +199,15 @@
     ctx.arcTo(b.x, b.y, b.x + b.w, b.y, r);
     ctx.fill(); ctx.stroke();
     ctx.fillStyle = b.style === 'gold' ? '#fbbf24' : '#fff';
-    ctx.font = 'bold 17px system-ui, sans-serif';
+    // 文字自适应：超出按钮内宽时按比例缩字号，避免长标签溢出
+    var fs = 17;
+    ctx.font = 'bold ' + fs + 'px system-ui, sans-serif';
+    var maxW = b.w - 16;
+    var tw = ctx.measureText ? ctx.measureText(b.label).width : 0;
+    if (tw > maxW && tw > 0) {
+      fs = Math.max(11, Math.floor(fs * maxW / tw));
+      ctx.font = 'bold ' + fs + 'px system-ui, sans-serif';
+    }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2);
   };
@@ -471,6 +481,109 @@
   };
 
   // ---------- v2：宠物页（canvas 简化版） ----------
+  // ---------- 小游戏端图形：圆角矩形 / 蛋 / 宠物 / 宝箱 ----------
+  MiniApp.prototype._rr = function (ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  };
+
+  var PET_Q = ['#c3cbd8', '#4ade80', '#60a5fa', '#c084fc', '#fbbf24', '#ff5a5a'];
+  var EGG_Q = { common: 1, rare: 2, epic: 3 };
+
+  MiniApp.prototype._drawEggIcon = function (ctx, x, y, s, q) {
+    var c = PET_Q[q] || PET_Q[0];
+    ctx.save();
+    ctx.beginPath();
+    if (ctx.ellipse) ctx.ellipse(x, y, s * 0.30, s * 0.40, 0, 0, Math.PI * 2);
+    else ctx.arc(x, y, s * 0.34, 0, Math.PI * 2);
+    ctx.fillStyle = c; ctx.globalAlpha = 0.3; ctx.fill();
+    ctx.globalAlpha = 1; ctx.strokeStyle = c; ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x - s * 0.09, y - s * 0.13, s * 0.06, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fill();
+    if (q >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(x - s * 0.05, y - s * 0.06);
+      ctx.lineTo(x + s * 0.04, y + s * 0.02);
+      ctx.lineTo(x - s * 0.03, y + s * 0.10);
+      ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  MiniApp.prototype._drawPetIcon = function (ctx, x, y, s, q) {
+    var c = PET_Q[q] || PET_Q[0];
+    ctx.save();
+    var g = ctx.createRadialGradient(x, y, 1, x, y, s * 0.55);
+    g.addColorStop(0, c);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.3; ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, s * 0.55, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    // 耳
+    ctx.fillStyle = c;
+    ctx.beginPath(); ctx.moveTo(x - s * 0.19, y - s * 0.10); ctx.lineTo(x - s * 0.26, y - s * 0.33);
+    ctx.lineTo(x - s * 0.06, y - s * 0.22); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x + s * 0.19, y - s * 0.10); ctx.lineTo(x + s * 0.26, y - s * 0.33);
+    ctx.lineTo(x + s * 0.06, y - s * 0.22); ctx.closePath(); ctx.fill();
+    // 身体
+    ctx.beginPath(); ctx.arc(x, y + s * 0.06, s * 0.27, 0, Math.PI * 2);
+    ctx.fillStyle = c; ctx.globalAlpha = 0.85; ctx.fill();
+    ctx.globalAlpha = 1; ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.stroke();
+    // 眼睛
+    ctx.fillStyle = '#0a0e27';
+    ctx.beginPath(); ctx.arc(x - s * 0.09, y + s * 0.02, s * 0.042, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + s * 0.09, y + s * 0.02, s * 0.042, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  };
+
+  // 宝箱：open=0 闭合 / 1 半开 / 2 全开（掀盖 + 光柱）
+  MiniApp.prototype._drawChest = function (ctx, cx, cy, s, open) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    // 光柱
+    if (open > 0.05) {
+      var g = ctx.createLinearGradient(0, -s * 1.5, 0, s * 0.3);
+      g.addColorStop(0, 'rgba(253,224,71,0)');
+      g.addColorStop(1, 'rgba(253,224,71,' + (0.55 * open) + ')');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.16, s * 0.25);
+      ctx.lineTo(-s * 0.5 * open, -s * 1.4);
+      ctx.lineTo(s * 0.5 * open, -s * 1.4);
+      ctx.lineTo(s * 0.16, s * 0.25);
+      ctx.closePath(); ctx.fill();
+    }
+    // 箱身
+    ctx.fillStyle = '#a16207';
+    this._rr(ctx, -s * 0.5, -s * 0.02, s, s * 0.52, s * 0.08); ctx.fill();
+    ctx.strokeStyle = '#78350f'; ctx.lineWidth = 2; ctx.stroke();
+    // 金色横带
+    ctx.fillStyle = 'rgba(251,191,36,.92)';
+    ctx.fillRect(-s * 0.5, s * 0.08, s, s * 0.07);
+    // 锁扣
+    ctx.fillStyle = '#fde68a';
+    this._rr(ctx, -s * 0.08, s * 0.10, s * 0.16, s * 0.2, s * 0.03); ctx.fill();
+    ctx.strokeStyle = '#92400e'; ctx.lineWidth = 1.5; ctx.stroke();
+    // 盖子（绕后缘旋转）
+    var ang = -open * 0.9;
+    ctx.save();
+    ctx.translate(0, -s * 0.02);
+    ctx.rotate(ang);
+    ctx.fillStyle = '#fbbf24';
+    this._rr(ctx, -s * 0.5, -s * 0.22, s, s * 0.22, s * 0.07); ctx.fill();
+    ctx.strokeStyle = '#92400e'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(-s * 0.06, -s * 0.22, s * 0.12, s * 0.1);
+    ctx.restore();
+    ctx.restore();
+  };
+
   MiniApp.prototype._drawPets = function (ctx, W, H) {
     var self = this, p = this.profile;
     ctx.textAlign = 'center'; ctx.fillStyle = '#22d3ee'; ctx.font = 'bold 24px system-ui, sans-serif';
@@ -484,10 +597,12 @@
       var ready = TS.Pet.eggReady(p, egg);
       var remain = TS.Pet.eggRemainMs(p, egg);
       var label = TS.data.EGGS[egg.tier].name + ' ' + (ready ? '可孵化' : Math.ceil(remain / 60000) + '分');
-      self._button(label + (ready ? ' [点孵化]' : ' [看广告加速]'), bx, y, bw, 40, function () {
+      var eq = EGG_Q[egg.tier] || 1;
+      self._drawEggIcon(ctx, bx + 22, y + 20, 40, eq);
+      self._button(label + (ready ? ' [点孵化]' : ' [看广告加速]'), bx + 44, y, bw - 44, 40, function () {
         if (ready) {
           var r = TS.Pet.hatch(p, i);
-          self._toast(r.ok ? ('孵出' + TS.data.QUALITY[r.quality].name + '宠') : '孵化失败');
+          self._toast(r.ok ? ('孵出' + TS.data.QUALITY[r.quality].name + '·' + TS.Assets.petName(r.quality)) : '孵化失败');
           if (r.ok) { TS.Growth.recalc(p); }
         } else {
           self.platform.showRewarded(TS.Platform.adId('hatch', self.platform.name), '孵化加速').then(function (ok) {
@@ -505,8 +620,9 @@
     // 宠物列表（前 4 只，简化）
     p.pets.slice(0, 4).forEach(function (pet, i) {
       var q = TS.data.QUALITY[pet.q];
-      self._button(q.name + '宠 Lv.' + pet.level + ' · 攻' + pet.stats.atk + ' [喂食/加点/出战]',
-        bx, y, bw, 40, function () {
+      self._drawPetIcon(ctx, bx + 22, y + 20, 40, pet.q);
+      self._button(q.name + '·' + TS.Assets.petName(pet.q) + ' Lv.' + pet.level + ' · 攻' + pet.stats.atk + ' [喂食/加点/出战]',
+        bx + 44, y, bw - 44, 40, function () {
           var r = TS.Pet.feed(p, i, 1);
           if (!r.ok) { self._toast('食物不足'); return; }
           TS.Pet.allocPoint(p, i, 'atk');
@@ -519,7 +635,7 @@
     });
     if (!p.eggs.length && !p.pets.length) {
       ctx.fillStyle = '#94a3b8'; ctx.font = '13px system-ui, sans-serif';
-      ctx.fillText('还没有宠物，去转盘抽宠物蛋', W / 2, y + 20);
+      ctx.fillText('还没有宠物，去幸运宝箱抽宠物蛋', W / 2, y + 20);
     }
     this._button('‹ 返回', 16, 20, 80, 40, function () { self.screen = 'menu'; });
     this.buttons.forEach(function (b) { self._drawButton(ctx, b); });
@@ -571,51 +687,71 @@
   MiniApp.prototype._drawSpin = function (ctx, W, H) {
     var self = this, p = this.profile;
     ctx.textAlign = 'center'; ctx.fillStyle = '#fbbf24'; ctx.font = 'bold 24px system-ui, sans-serif';
-    ctx.fillText('幸运转盘', W / 2, 46);
+    ctx.fillText('幸运宝箱', W / 2, 46);
     ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
     var tickets = TS.Economy ? TS.Economy.spinTickets(p) : 0;
-    ctx.fillText('金币 ' + p.coins + ' · 抽奖券 ' + tickets + ' 张（券优先免费抽）', W / 2, 72);
-    // 可视转盘
-    var radius = Math.min(W * 0.32, 110);
-    var cx = W / 2, cy = 72 + radius + 16;
-    this._drawWheel(ctx, cx, cy, radius);
-    // 指针（正上方）
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - radius - 14);
-    ctx.lineTo(cx - 9, cy - radius + 4);
-    ctx.lineTo(cx + 9, cy - radius + 4);
-    ctx.closePath();
-    ctx.fillStyle = '#fbbf24'; ctx.fill();
-    // 中奖弹跳文字
-    if (this._prizePopUntil && Date.now() < this._prizePopUntil) {
-      var t = (this._prizePopUntil - Date.now()) / 900;
-      var scale = 1 + Math.sin(t * Math.PI) * 0.4;
-      ctx.save();
-      ctx.translate(cx, cy + radius + 26);
-      ctx.scale(scale, scale);
-      ctx.fillStyle = '#4ade80'; ctx.font = 'bold 16px system-ui, sans-serif';
-      ctx.fillText('★ ' + this._lastSpinText + ' ★', 0, 0);
-      ctx.restore();
-    } else if (this._lastSpinText) {
-      ctx.fillStyle = '#4ade80'; ctx.font = '12px system-ui, sans-serif';
-      ctx.fillText(this._lastSpinText, cx, cy + radius + 26);
+    ctx.fillText('金币 ' + p.coins + ' · 钥匙 ' + tickets + ' 把（有钥匙优先免费开）', W / 2, 72);
+
+    // 宝箱 + 开箱动画（摇晃 → 掀盖 → 弹窗）
+    var now = Date.now();
+    var open = 0;
+    if (this._chestOpenAt && now > this._chestOpenAt) {
+      open = Math.min(1, (now - this._chestOpenAt) / 360);
     }
-    // 按钮
+    var shaking = this._chestShakeUntil && now < this._chestShakeUntil;
+    var s = Math.min(W * 0.5, 172);
+    var cy = 86 + s * 0.72;
+    var dx = shaking ? Math.sin(now / 26) * 5 : 0;
+    this._drawChest(ctx, W / 2 + dx, cy, s, open);
+
+    if (this._lastSpinText && !this._modal) {
+      ctx.fillStyle = '#4ade80'; ctx.font = '12px system-ui, sans-serif';
+      ctx.fillText(this._lastSpinText, W / 2, cy + s * 0.52);
+    }
     var bw = Math.min(W - 60, 340), bx = (W - bw) / 2;
-    var y = cy + radius + 44;
-    this._button('单抽 · 100金币 / 1券', bx, y, bw, 46, function () { self._doSpin(1); }, 'primary');
-    this._button('十连抽 · 900金币（保底蓝品）', bx, y + 54, bw, 46, function () { self._doSpin(10); }, 'gold');
-    this._button('看广告 +1 抽奖券（每天最多5次）', bx, y + 108, bw, 42, function () {
-      self.platform.showRewarded(TS.Platform.adId('spin', self.platform.name), '增加抽奖机会').then(function (ok) {
+    var y = cy + s * 0.62;
+    this._button('开 1 箱 · 100金币 / 1钥匙', bx, y, bw, 46, function () { self._doSpin(1); }, 'primary');
+    this._button('连开 10 箱 · 900金币（保底蓝品）', bx, y + 54, bw, 46, function () { self._doSpin(10); }, 'gold');
+    this._button('看广告 +1 钥匙（每天最多5次）', bx, y + 108, bw, 42, function () {
+      self.platform.showRewarded(TS.Platform.adId('spin', self.platform.name), '增加钥匙').then(function (ok) {
         if (!ok) return;
         var r = TS.Economy.watchSpinChance(p);
-        if (!r.ok) { self._toast('今日抽奖广告次数已用完'); return; }
+        if (!r.ok) { self._toast('今日钥匙广告次数已用完'); return; }
         self.storage.saveProfile(p);
-        self._toast('抽奖券 +1（现有 ' + r.tickets + ' 张）');
+        self._toast('钥匙 +1（现有 ' + r.tickets + ' 把）');
       });
     });
     this._button('‹ 返回', 16, 20, 80, 40, function () { self.screen = 'menu'; });
     this.buttons.forEach(function (b) { self._drawButton(ctx, b); });
+    if (this._modal) this._drawModal(ctx, W, H);
+  };
+
+  // 开箱结果弹窗（严格居中）
+  MiniApp.prototype._drawModal = function (ctx, W, H) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(5,8,25,.86)';
+    ctx.fillRect(0, 0, W, H);
+    var cw = Math.min(W - 56, 360);
+    var lines = (this._modal && this._modal.lines) || [];
+    var rows = Math.min(lines.length, 6);
+    var ch = 108 + rows * 26 + 34;
+    var cx = (W - cw) / 2, cy = (H - ch) / 2;
+    ctx.fillStyle = 'rgba(18,22,52,.98)';
+    this._rr(ctx, cx, cy, cw, ch, 16); ctx.fill();
+    ctx.strokeStyle = this._modal.color || '#fbbf24';
+    ctx.lineWidth = 2; ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = this._modal.color || '#fbbf24';
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.fillText(this._modal.title || '开箱成功', W / 2, cy + 40);
+    ctx.font = '13px system-ui, sans-serif';
+    ctx.fillStyle = '#e2e8f0';
+    lines.slice(0, 6).forEach(function (l, i) {
+      ctx.fillText(l, W / 2, cy + 74 + i * 26);
+    });
+    ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('点击任意位置继续', W / 2, cy + ch - 16);
+    ctx.restore();
   };
 
   MiniApp.prototype._doSpin = function (n) {
@@ -634,19 +770,23 @@
       return '体力+' + x.amount;
     });
     this._lastSpinText = names.slice(0, 4).join(' / ') + (names.length > 4 ? '…' : '');
-    // 转盘旋转到首个中奖扇区
-    var first = r.results[0], targetIdx = 0;
-    for (var i = 0; i < SPIN_SECTORS.length; i++) {
-      if (SPIN_SECTORS[i].kind === first.kind) { targetIdx = i; break; }
-    }
-    var segDeg = 360 / SPIN_SECTORS.length;
-    var center = targetIdx * segDeg + segDeg / 2;
-    // 指针在正上方：-90°方向。扇区中心初始在 center°-90°，需转正到上方
-    var delta = (360 - (center - 90)) % 360;
-    this.wheelTarget = this.wheelAngle + (5 + Math.floor(Math.random() * 2)) * 360 + delta;
-    this._prizePopUntil = Date.now() + 2500; // 转完弹跳（粗估）
+    // 开箱动画：摇晃 600ms → 掀盖 → 1100ms 后弹窗
+    this._chestShakeUntil = Date.now() + 600;
+    this._chestOpenAt = Date.now() + 620;
+    this._modal = null;
     this.storage.saveProfile(p);
-    this._toast('抽奖完成！');
+    var maxQ = 0;
+    r.results.forEach(function (x) {
+      var q = (x.kind === 'equipment') ? x.quality : (x.kind === 'egg' ? (EGG_Q[x.tier] || 1) : (x.kind === 'doubleCard' ? 3 : 1));
+      if (q > maxQ) maxQ = q;
+    });
+    setTimeout(function () {
+      self._modal = {
+        title: (r.results.length > 1 ? '连开 ' + r.results.length + ' 箱' : '开箱成功'),
+        lines: names,
+        color: PET_Q[maxQ] || '#fbbf24'
+      };
+    }, 1120);
   };
 
   MiniApp.prototype._drawGear = function (ctx, W, H) {

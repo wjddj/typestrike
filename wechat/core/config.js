@@ -107,7 +107,11 @@
       inputScoreMul: 1.5,     // 输入模式击杀分数倍率
       perfectScoreMul: 3,     // 完美序列击杀倍率
       sequenceEliteEvery: 6,  // 每隔 N 只出一个序列精英
-      bossEvery: 20           // 每隔 N 只出一个 Boss
+      bossEvery: 20,          // 每隔 N 只出一个 Boss
+      bulletTurnRate: 6.5,    // 普通子弹最大转向速率（弧度/秒），产生曲线追踪
+      fireInterval: 0.18,     // 自动开火间隔（秒）
+      minSpawnGap: 78,        // 新怪与现有怪的最小横向间距，避免距离并列
+      sameDistEps: 2          // 判定「距离相同」的容差（px）
     },
 
     // 发射模式：auto 自动射击 / input 输入发射（字弹秒杀）

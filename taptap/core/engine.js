@@ -60,20 +60,61 @@
     ctx.globalAlpha = 1;
   };
 
-  // ---------- 子弹 ----------
-  function Bullet(x, y) {
-    this.x = x; this.y = y; this.vy = -T.bulletSpeed; this.dead = false;
+  // ---------- 子弹（自动追踪最近目标，走曲线） ----------
+  function Bullet(x, y, target) {
+    this.x = x; this.y = y;
+    this.target = target || null;
+    this.dead = false;
+    this.ang = -Math.PI / 2;      // 初始朝上
+    this.homing = true;           // 追踪开关
+    this.trail = [];
   }
   Bullet.prototype.update = function (dt) {
-    this.y += this.vy * dt;
-    if (this.y < -20) this.dead = true;
+    var sp = T.bulletSpeed;
+    var wantAng;
+    if (this.homing && this.target && !this.target.dead) {
+      wantAng = Math.atan2(this.target.y - this.y, this.target.x - this.x);
+    } else {
+      wantAng = -Math.PI / 2;
+    }
+    // 限制转向速率 → 形成弧线而不是瞬移对准
+    var maxTurn = T.bulletTurnRate * dt;
+    var diff = wantAng - this.ang;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    if (diff > maxTurn) diff = maxTurn;
+    if (diff < -maxTurn) diff = -maxTurn;
+    this.ang += diff;
+    this.x += Math.cos(this.ang) * sp * dt;
+    this.y += Math.sin(this.ang) * sp * dt;
+    this.trail.push({ x: this.x, y: this.y });
+    if (this.trail.length > 5) this.trail.shift();
+    if (this.y < -40 || this.x < -80 || this.x > 4000) this.dead = true;
   };
   Bullet.prototype.draw = function (ctx) {
-    ctx.fillStyle = '#a5f3fc';
+    var c = Math.cos(this.ang), s = Math.sin(this.ang);
+    // 拖尾（曲线轨迹）
+    if (this.trail.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(34,211,238,0.35)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(this.trail[0].x, this.trail[0].y);
+      for (var i = 1; i < this.trail.length; i++) ctx.lineTo(this.trail[i].x, this.trail[i].y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.strokeStyle = '#a5f3fc';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
     ctx.shadowColor = '#22d3ee';
     ctx.shadowBlur = 10;
-    ctx.fillRect(this.x - 2, this.y - 8, 4, 14);
-    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.moveTo(this.x - c * 8, this.y - s * 8);
+    ctx.lineTo(this.x + c * 8, this.y + s * 8);
+    ctx.stroke();
+    ctx.restore();
   };
 
   // ---------- 字弹（输入模式：带字符，飞向匹配目标） ----------
@@ -451,7 +492,10 @@
   Engine.prototype.start = function (cfg) {
     cfg = cfg || {};
     this.audio.resume();
-    this.difficulty = cfg.difficulty || CFG.DIFFICULTY.easy;
+    // 难度允许传对象或 'easy'/'normal'/'hard' 字符串，统一归一化，避免 scoreMul 取不到导致分数 NaN
+    var diff = cfg.difficulty;
+    if (typeof diff === 'string') diff = CFG.DIFFICULTY[diff];
+    this.difficulty = (diff && diff.scoreMul !== undefined) ? diff : CFG.DIFFICULTY.easy;
     this.charPool = cfg.charPool || CFG.CHAR_SETS.digit;
     this.random = cfg.seed ? CFG.seededRandom(cfg.seed) : Math.random;
     this.mode = cfg.mode || 'level';
@@ -537,11 +581,13 @@
     if (this.player.invincible > 0) this.player.invincible -= dt;
 
     // 自动开火：仅 auto 模式。input 模式改由 typeChar 发字弹
+    // 目标优先锁定「距离最近」的敌人，子弹带转向形成曲线追踪
     if (this.fireMode === 'auto') {
       this._shootTimer -= dt;
       if (this._shootTimer <= 0) {
-        this._shootTimer = 0.18;
-        this.bullets.push(new Bullet(this.player.x, this.player.y - 18));
+        this._shootTimer = T.fireInterval;
+        var aim = this._nearestEnemy(this.player.x, this.player.y - 18);
+        this.bullets.push(new Bullet(this.player.x, this.player.y - 18, aim));
         this.audio.shoot();
       }
     }
@@ -553,8 +599,11 @@
       this._spawnEnemy();
     }
 
-    // 更新子弹
-    this.bullets.forEach(function (b) { b.update(dt); });
+    // 更新子弹：目标失效的子弹重新锁定最近的敌人（始终优先打最近的）
+    this.bullets.forEach(function (b) {
+      if (!b.target || b.target.dead) b.target = self._nearestEnemy(b.x, b.y);
+      b.update(dt);
+    });
     this.bullets = this.bullets.filter(function (b) { return !b.dead; });
 
     // 更新字弹：命中目标或同字符怪即秒杀（输入发射模式）
@@ -658,9 +707,50 @@
     });
   };
 
+  // 取距离 (x,y) 最近的敌人；距离并列时取更靠下（更危险）的那个，保证顺序唯一
+  Engine.prototype._nearestEnemy = function (x, y, filter) {
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < this.enemies.length; i++) {
+      var e = this.enemies[i];
+      if (e.dead) continue;
+      if (filter && !filter(e)) continue;
+      var dx = e.x - x, dy = e.y - y;
+      var d = Math.sqrt(dx * dx + dy * dy);
+      if (d < bestD - T.sameDistEps) {
+        bestD = d; best = e;
+      } else if (best && Math.abs(d - bestD) <= T.sameDistEps && e.y > best.y) {
+        best = e; bestD = d;
+      }
+    }
+    return best;
+  };
+
+  // 生成横向位置：与现有敌人保持最小间距，避免出现「距离完全相同」的两只怪
+  // 先用均匀网格取样（保证一定能找到可行位），带轻微抖动避免总在同一列
+  Engine.prototype._uniqueX = function (from, to) {
+    var gap = T.minSpawnGap;
+    var span = to - from;
+    var n = 26;
+    var step = span / n;
+    var bestX = from + span / 2, bestNearest = -1;
+    for (var i = 0; i <= n; i++) {
+      var x = from + step * i + (this.random() - 0.5) * step * 0.7;
+      if (x < from) x = from;
+      if (x > to) x = to;
+      var nearest = Infinity;
+      for (var j = 0; j < this.enemies.length; j++) {
+        var d = Math.abs(this.enemies[j].x - x);
+        if (d < nearest) nearest = d;
+      }
+      if (nearest >= gap) return x;
+      if (nearest > bestNearest) { bestNearest = nearest; bestX = x; }
+    }
+    return bestX;
+  };
+
   Engine.prototype._spawnEnemy = function () {
     this.spawnCount++;
-    var x = rand(60, this.W - 60);
+    var x = this._uniqueX(60, this.W - 60);
     var speed = T.baseFallSpeed * this.difficulty.fallSpeed * rand(0.9, 1.15);
 
     // Boss：按节奏出现，用章节主题字符堆叠成巨兽，带完整序列
@@ -759,24 +849,22 @@
       return;
     }
 
-    // 若场上有序列怪且玩家输错了它要求的字符，给该序列怪加错序护盾
+    // 输错时只惩罚「距离最近」的那只序列怪（避免一刀切把所有序列怪都重置）
     if (seqEnemies.length) {
-      seqEnemies.forEach(function (e) {
-        var want = e.sequence[e.seqIndex];
-        var same = (want === ch) || (/[a-zA-Z]/.test(want) && want.toLowerCase() === ch.toLowerCase());
-        if (!same) {
-          e.seqIndex = 0;
-          e.wrongShield = (e.wrongShield || 0) + 1;
-          self._float(e.x, e.y - 26, '顺序错!', '#f87171', 15);
-        }
-      });
+      var nearestSeq = this._nearestEnemy(this.player.x, this.player.y,
+        function (e) { return !!e.sequence && !e.dead; });
+      if (nearestSeq) {
+        nearestSeq.seqIndex = 0;
+        nearestSeq.wrongShield = (nearestSeq.wrongShield || 0) + 1;
+        this._float(nearestSeq.x, nearestSeq.y - 26, '顺序错!', '#f87171', 15);
+      }
     }
 
-    // 普通怪匹配
-    var matches = this.enemies.filter(function (e) { return e.text === ch && !e.sequence; });
+    // 普通怪匹配：按距离由近到远排序，先打最近的
+    var matches = this.enemies.filter(function (e) { return e.text === ch && !e.sequence && !e.dead; });
     if (!matches.length && /[a-zA-Z]/.test(ch)) {
       matches = this.enemies.filter(function (e) {
-        return !e.sequence && e.text.toLowerCase() === ch.toLowerCase();
+        return !e.sequence && !e.dead && e.text.toLowerCase() === ch.toLowerCase();
       });
     }
     if (!matches.length) {
@@ -787,11 +875,19 @@
       }
       return;
     }
+    var px = this.player.x, py = this.player.y;
+    function distOf(e) {
+      var dx = e.x - px, dy = e.y - py;
+      return dx * dx + dy * dy;
+    }
+    matches.sort(function (a, b) { return distOf(a) - distOf(b); });
+
+    // 读音：一次输入只读一遍，内容取最近那只怪的字符（同字符时靠最近的先响）
+    this.pronunciation.speakBilingual(matches[0].text);
 
     var killed = 0;
     matches.forEach(function (e) {
-      // 读音：命中即双语朗读（先中文后英文），鼠标点怪/键盘/候选按钮都走这里
-      self.pronunciation.speakBilingual(ch);
+      // 读音已在上面按「最近一只」读一遍，这里不再逐只重复
       if (self.fireMode === 'input') {
         self.charBullets.push(new CharBullet(ch, self.player.x, self.player.y - 18, e));
       }

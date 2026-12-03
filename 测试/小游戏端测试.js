@@ -74,7 +74,7 @@ function loadFile(sandbox, file) {
 function testPlatform(dir, apiName, createFn) {
   const sandbox = makeEnv(apiName);
   const coreDir = path.join(__dirname, '..', dir, 'core');
-  const files = ['config.js', 'data.js', 'economy.js', 'pet.js', 'growth.js',
+  const files = ['config.js', 'assets.js', 'data.js', 'economy.js', 'pet.js', 'growth.js',
     'pronunciation.js', 'audio.js', 'engine.js', 'storage.js', 'platform.js',
     'game.js', 'minigame-ui.js'];
   for (const f of files) {
