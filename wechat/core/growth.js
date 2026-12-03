@@ -29,6 +29,7 @@
     var petBonus = TS.Pet ? TS.Pet.activeBonuses(p) : { atk: 0, def: 0, hp: 0, crit: 0, skill: 0, coin: 0 };
 
     var stats = {
+      level: lv,          // v6：引擎用等级算自动射速与怪血量（保持 TTK 恒定）
       atk: base.atk + (lv - 1) * 3 + (a.atk || 0) * g.pointGain.atk,
       def: base.def + (lv - 1) * 3 + (a.def || 0) * g.pointGain.def,
       hp: base.hp + (lv - 1) * 8 + (a.hp || 0) * g.pointGain.hp,

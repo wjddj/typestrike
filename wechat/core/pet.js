@@ -45,8 +45,54 @@
     if (eggReady(p, egg)) return { ok: false, reason: 'ready' };
     var remain = eggRemainMs(p, egg);
     var cut = Math.max(30 * 60 * 1000, Math.floor(remain * 0.2));
-    egg.start += cut;
+    // 剩余时间 = 总时长 - (now - start)，所以要「缩短」必须把 start 往前推，
+    // v2 这里写成 += 反而把孵化时间拉长了，v6 修正
+    egg.start -= cut;
     return { ok: true, cutMs: cut, remainMs: eggRemainMs(p, egg) };
+  }
+
+  // ---------- 金币加速（v6 用户要求：用金币缩短孵化时间）----------
+  // 按「还要等多少分钟」计价，符合直觉也方便调试；
+  // mode = 'half' 砍掉一半剩余时间 / 'all' 立即完成
+  function coinCutMs(p, egg, mode) {
+    var remain = eggRemainMs(p, egg);
+    if (mode === 'all') return remain;
+    return Math.max(60000, Math.floor(remain / 2)); // 至少砍 1 分钟，避免剩余很少时白扣钱
+  }
+
+  function coinCost(p, egg, cutMs) {
+    var cfg = D.EGGS[egg.tier] || {};
+    var rate = cfg.coinPerMin || 2;
+    return Math.max(1, Math.ceil((cutMs / 60000) * rate));
+  }
+
+  // 报价：不扣钱，只告诉 UI「这次要花多少、能砍多久」
+  function hatchCoinQuote(p, eggIdx, mode) {
+    ensure(p);
+    var egg = p.eggs[eggIdx];
+    if (!egg) return { ok: false, reason: 'no_egg' };
+    if (eggReady(p, egg)) return { ok: false, reason: 'ready' };
+    var cut = coinCutMs(p, egg, mode);
+    var cost = coinCost(p, egg, cut);
+    return {
+      ok: true, cost: cost, cutMs: cut, mode: mode || 'half',
+      remainMs: eggRemainMs(p, egg),
+      affordable: (p.coins || 0) >= cost
+    };
+  }
+
+  // 真正扣金币并缩短时间
+  function hatchSpeedupCoins(p, eggIdx, mode) {
+    var q = hatchCoinQuote(p, eggIdx, mode);
+    if (!q.ok) return q;
+    if (!q.affordable) return { ok: false, reason: 'no_coin', cost: q.cost, coins: p.coins || 0 };
+    p.coins = (p.coins || 0) - q.cost;
+    var egg = p.eggs[eggIdx];
+    egg.start -= q.cutMs;   // 往前推 = 剩余时间变少（与 hatchSpeedup 同向）
+    q.remainMs = eggRemainMs(p, egg);
+    q.ready = q.remainMs <= 0;
+    q.coins = p.coins;
+    return q;
   }
 
   // 生成随机技能列表（按品质槽位数）
@@ -219,7 +265,8 @@
 
   TS.Pet = {
     ensure: ensure, addEgg: addEgg, eggReady: eggReady, eggRemainMs: eggRemainMs,
-    hatchSpeedup: hatchSpeedup, hatch: hatch, recalcPet: recalcPet,
+    hatchSpeedup: hatchSpeedup, hatchSpeedupCoins: hatchSpeedupCoins,
+    hatchCoinQuote: hatchCoinQuote, hatch: hatch, recalcPet: recalcPet,
     feed: feed, allocPoint: allocPoint, synth: synth, refreshSkill: refreshSkill,
     activeSlots: activeSlots, setActive: setActive, activeBonuses: activeBonuses,
     rollSkills: rollSkills

@@ -240,6 +240,89 @@
       lid, 'ts-svg-chest');
   }
 
+  // ---------- 关卡卡片场景图（v6，用「章节色调 + 地形剪影」区分关卡）----------
+  // 用户要求：关卡选择做成图册式卡片，且「界面颜色不都一个色调」，
+  // 所以每章一套天空/地形配色，每关再叠一点色相偏移，一屏看过去不会一片蓝。
+  var STAGE_SCENE = {
+    1: { sky: ['#071a33', '#0e3a5c'], land: ['#16405e', '#0a1c2e'], accent: '#22d3ee', kind: 'mountain' },
+    2: { sky: ['#2a0b33', '#5b1550'], land: ['#6d1f5c', '#2a0a26'], accent: '#e879f9', kind: 'hill' },
+    3: { sky: ['#1a0b38', '#3b1570'], land: ['#4a1d84', '#1c0a34'], accent: '#c084fc', kind: 'spire' },
+    4: { sky: ['#061b2e', '#0f3b52'], land: ['#14506b', '#06202e'], accent: '#60a5fa', kind: 'city' },
+    5: { sky: ['#2b1a05', '#6b3a0a'], land: ['#8a4a0d', '#301a04'], accent: '#fbbf24', kind: 'pagoda' },
+    6: { sky: ['#2d1205', '#7a2f0a'], land: ['#9a4409', '#331405'], accent: '#fb923c', kind: 'dune' },
+    7: { sky: ['#06210f', '#0e4a24'], land: ['#12603a', '#052312'], accent: '#4ade80', kind: 'forest' }
+  };
+
+  function stageShapes(kind, land, accent) {
+    var a = land[0], b = land[1];
+    if (kind === 'mountain') {
+      return '<path d="M0 100 L26 52 L44 78 L64 40 L100 92 L100 130 L0 130Z" fill="' + a + '"/>' +
+        '<path d="M0 112 L30 76 L52 100 L74 72 L100 104 L100 130 L0 130Z" fill="' + b + '"/>' +
+        '<path d="M60 40 l4 -8 4 8z" fill="' + accent + '" opacity=".85"/>';
+    }
+    if (kind === 'hill') {
+      return '<path d="M0 104 q22 -26 46 -4 q26 24 54 -6 v36 H0z" fill="' + a + '"/>' +
+        '<path d="M0 118 q30 -18 58 2 q24 16 42 2 v10 H0z" fill="' + b + '"/>' +
+        '<circle cx="24" cy="92" r="3" fill="' + accent + '" opacity=".7"/>';
+    }
+    if (kind === 'spire') {
+      return '<path d="M8 130 L20 54 L32 130Z" fill="' + a + '"/>' +
+        '<path d="M40 130 L52 34 L64 130Z" fill="' + b + '"/>' +
+        '<path d="M70 130 L82 62 L94 130Z" fill="' + a + '"/>' +
+        '<path d="M52 34 l-5 74 5 22 5 -22z" fill="' + accent + '" opacity=".35"/>' +
+        '<circle cx="52" cy="26" r="4" fill="' + accent + '"/>';
+    }
+    if (kind === 'city') {
+      return '<rect x="4" y="82" width="18" height="48" fill="' + a + '"/>' +
+        '<rect x="26" y="62" width="16" height="68" fill="' + b + '"/>' +
+        '<rect x="46" y="92" width="22" height="38" fill="' + a + '"/>' +
+        '<rect x="72" y="70" width="16" height="60" fill="' + b + '"/>' +
+        '<rect x="88" y="96" width="12" height="34" fill="' + a + '"/>' +
+        '<g fill="' + accent + '" opacity=".7"><rect x="30" y="70" width="3" height="4"/><rect x="36" y="70" width="3" height="4"/>' +
+        '<rect x="30" y="80" width="3" height="4"/><rect x="76" y="78" width="3" height="4"/><rect x="82" y="78" width="3" height="4"/></g>';
+    }
+    if (kind === 'pagoda') {
+      return '<g fill="' + a + '"><path d="M20 130 h60 v-30 H20z"/><path d="M14 100 h72 l-10 -12 H24z"/></g>' +
+        '<g fill="' + b + '"><path d="M28 88 h44 v-18 H28z"/><path d="M22 70 h56 l-9 -12 H31z"/></g>' +
+        '<g fill="' + a + '"><path d="M36 58 h28 v-14 H36z"/><path d="M30 44 h40 l-8 -12 H38z"/></g>' +
+        '<path d="M50 32 v-12" stroke="' + accent + '" stroke-width="2"/>' +
+        '<circle cx="50" cy="18" r="3.4" fill="' + accent + '"/>';
+    }
+    if (kind === 'dune') {
+      return '<path d="M0 96 q30 -18 58 4 q22 12 42 -2 v32 H0z" fill="' + a + '"/>' +
+        '<path d="M0 114 q34 -14 62 6 q20 10 38 0 v10 H0z" fill="' + b + '"/>' +
+        '<circle cx="72" cy="52" r="12" fill="' + accent + '" opacity=".28"/>' +
+        '<circle cx="72" cy="52" r="7" fill="' + accent + '" opacity=".7"/>';
+    }
+    // forest
+    return '<g fill="' + a + '"><path d="M10 130 l8 -34 8 34z"/><path d="M34 130 l10 -44 10 44z"/><path d="M62 130 l9 -30 9 30z"/></g>' +
+      '<g fill="' + b + '"><path d="M0 130 l12 -22 12 22z"/><path d="M46 130 l11 -26 11 26z"/><path d="M78 130 l10 -24 10 24z"/></g>' +
+      '<circle cx="78" cy="34" r="9" fill="' + accent + '" opacity=".55"/>';
+  }
+
+  // chId 章节、lv 关卡序号(0 起)、opt.gray 未解锁时压灰
+  function stageSvg(chId, lv, opt) {
+    opt = opt || {};
+    var sc = STAGE_SCENE[chId] || STAGE_SCENE[1];
+    var shift = ((lv || 0) * 16) - 32; // 同章节内每关错开一点色相
+    var stars = '';
+    for (var i = 0; i < 5; i++) {
+      var sx = 8 + i * 19, sy = 10 + (i % 3) * 9;
+      stars += '<circle cx="' + sx + '" cy="' + sy + '" r="' + (i % 2 ? 1 : 1.5) + '" fill="#dbeafe" opacity="' + (i % 2 ? 0.5 : 0.8) + '"/>';
+    }
+    var moon = '<circle cx="74" cy="26" r="13" fill="' + sc.accent + '" opacity=".18"/>' +
+      '<circle cx="74" cy="26" r="8" fill="' + sc.accent + '" opacity=".85"/>';
+    var inner =
+      '<defs><linearGradient id="sg' + chId + lv + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="' + sc.sky[0] + '"/><stop offset="1" stop-color="' + sc.sky[1] + '"/>' +
+      '</linearGradient></defs>' +
+      '<rect width="100" height="130" fill="url(#sg' + chId + lv + ')"/>' +
+      '<g style="filter:hue-rotate(' + shift + 'deg)">' + stars + moon +
+      stageShapes(sc.kind, sc.land, sc.accent) + '</g>';
+    return '<svg viewBox="0 0 100 130" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" ' +
+      'class="ts-stage-svg" aria-hidden="true">' + inner + '</svg>';
+  }
+
   TS.Assets = {
     QCOLOR: QC,
     PET_NAME: PET_NAME,
@@ -251,6 +334,8 @@
     iconSvg: iconSvg,
     skillIcon: skillIcon,
     gearIcon: gearIcon,
-    chestSvg: chestSvg
+    chestSvg: chestSvg,
+    stageSvg: stageSvg,
+    STAGE_SCENE: STAGE_SCENE
   };
 })(typeof window !== 'undefined' ? window : (typeof GameGlobal !== 'undefined' ? GameGlobal : this));

@@ -8,6 +8,7 @@
   var TS = global.TypeStrike || (global.TypeStrike = {});
   var CFG = TS.config;
   var T = CFG.TUNING;
+  var B = CFG.BALANCE;
 
   // ---------- 工具函数 ----------
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
@@ -358,6 +359,13 @@
     this.maxOnScreen = this.difficulty.maxOnScreen || 8;
     this._gateHintCd = 0;
 
+    // v6 平衡：射速与怪血量都随等级增长，TTK 保持稳定（见 config.BALANCE）
+    this.chapterId = 1;
+    this.autoRate = CFG.autoFireRate(1);
+    this.fireInterval = 1 / this.autoRate;
+    this.enemyHpHits = CFG.enemyHits(0, 1, 1);
+    this.metrics = { fallSpeed: 0, fireRate: this.autoRate, hits: this.enemyHpHits, ttk: 0, level: 1 };
+
     // 实体
     this.player = { x: this.W / 2, y: this.H - 90, w: 34, h: 34, invincible: 0 };
     this.bullets = [];
@@ -538,6 +546,21 @@
     this.engageY = Math.max(this.H * T.engageRatio, T.minEngageY);
     this.spawnInterval = this.difficulty.spawnInterval * this._keyCost(this.charPool);
     this.maxOnScreen = this.difficulty.maxOnScreen || 8;
+    // v6 平衡：射速按等级涨，怪血量按等级+章节涨，TTK 恒定
+    // 关掉等级信息时（每日挑战/无尽）按 Lv.1 处理，避免出现无法计算的 undefined
+    this.chapterId = cfg.chapterId || 1;
+    var lv = (cfg.charStats && cfg.charStats.level) || 1;
+    this.autoRate = CFG.autoFireRate(lv);
+    this.fireInterval = 1 / this.autoRate;
+    this.enemyHpHits = CFG.enemyHits(0, lv, this.chapterId);
+    this.metrics = {
+      level: lv,
+      fallSpeed: Math.round(T.baseFallSpeed * this.difficulty.fallSpeed),
+      fireRate: +this.autoRate.toFixed(1),
+      hits: this.enemyHpHits,
+      ttk: +(this.enemyHpHits / this.autoRate).toFixed(1),
+      intervalMs: Math.round(this.spawnInterval)
+    };
     this._gateHintCd = 0;
     this.random = cfg.seed ? CFG.seededRandom(cfg.seed) : Math.random;
     this.mode = cfg.mode || 'level';
@@ -563,6 +586,15 @@
       this._lastTime = performance.now();
       requestAnimationFrame(this._loop);
     }
+    // 开局预热：掉落速度慢的档位第一只怪 2 秒后才到，前几秒屏幕会很空，
+    // 先放 2 只悬在空中（还打不到），让玩家一进关就有东西看
+    var pre = Math.min(2, Math.max(0, this.maxOnScreen - 2));
+    for (var pi = 0; pi < pre; pi++) {
+      this._spawnEnemy();
+      var last = this.enemies[this.enemies.length - 1];
+      if (last) last.y = -40 - pi * 120;
+    }
+    this.spawnTimer = this.spawnInterval * 0.5;
     this._emit('state', { state: 'playing' });
     this._updateCandidates();
   };
@@ -631,7 +663,7 @@
         var aim = this._nearestEnemy(this.player.x, this.player.y - 18,
           function (en) { return self._canHit(en); });
         if (aim) {
-          this._shootTimer = T.fireInterval;
+          this._shootTimer = this.fireInterval;
           this.bullets.push(new Bullet(this.player.x, this.player.y - 18, aim));
           this.audio.shoot();
         } else {
@@ -825,7 +857,7 @@
         kind: 'boss',
         chars: bossSet.slice(),
         sequence: bossSet.slice(),
-        hitsToKill: T.eliteHitsToKill * 3,
+        hitsToKill: Math.round(this.enemyHpHits * (B.eliteHpMul || 2) * (B.bossHpMul || 3)),
         armY: this.engageY
       }));
       this._emit('boss', { chars: bossSet });
@@ -841,7 +873,7 @@
       if (seq.length < 2) seq.push(pick(this.charPool));
       this.enemies.push(new Enemy(seq[0], x, -40, speed * 0.8, '#fbbf24', 0, 1.1, {
         kind: 'elite', chars: seq.slice(), sequence: seq.slice(),
-        hitsToKill: T.eliteHitsToKill, armY: this.engageY
+        hitsToKill: Math.round(this.enemyHpHits * (B.eliteHpMul || 2)), armY: this.engageY
       }));
       return;
     }
@@ -852,7 +884,7 @@
     var scale = text.length > 2 ? 1.15 : 1;
     var color = this._colorFor(text);
     this.enemies.push(new Enemy(text, x, -30, speed, color, isShield ? 1 : 0, scale, {
-      kind: 'normal', hitsToKill: T.normalHitsToKill, armY: this.engageY
+      kind: 'normal', hitsToKill: this.enemyHpHits, armY: this.engageY
     }));
   };
 

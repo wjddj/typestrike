@@ -19,37 +19,88 @@
    *     keyRate 是「这一档难度要求玩家每秒按几下」。这样第 1 章单字和第 7 章
    *     3 字母单词的按键压力是同一条曲线，只是认知负荷（读词、认词）在上升。
    *
-   * 三、玩家能力假设（keyRate 只用到 55%~70%，余量留给读词、换手、失误）：
-   *     新手 1.6 键/秒 ≈ 96 字/分  → easy  0.77 键/秒（48%）
-   *     普通 3.0 键/秒 ≈ 180 字/分 → normal 1.00 键/秒（33%）
-   *     高手 5.0 键/秒 ≈ 300 字/分 → hard  1.33 键/秒（27%）
+   * 三、玩家能力假设（keyRate 只用到 27%~31%，余量留给读词、换手、失误）：
+   *     新手 1.6 键/秒 ≈ 96 字/分  → easy  0.50 键/秒（31%）
+   *     普通 3.0 键/秒 ≈ 180 字/分 → normal 0.77 键/秒（26%）
+   *     高手 5.0 键/秒 ≈ 300 字/分 → hard  1.11 键/秒（22%）
    *     注：单字关卡里「每秒按几下」= 「每秒来几只」，所以难度实际由同屏数量 + 掉落速度共同体现。
    *
    * 四、同屏上限 maxOnScreen 兜底：漏打时不继续堆怪，给玩家喘口气。
    *
    * 五、掉落速度按「到第 1 章画布高度」标定，基础 78px/s：
-   *     从交战线(y=240) 落到失败线(y=688) 的反应时间 = 简单 5.9s / 一般 4.4s / 困难 3.4s
+   *     从交战线(y=240) 落到失败线(y=688) 的反应时间 = 简单 8.0s / 一般 5.7s / 困难 4.4s
+   *     v6（用户反馈「简单关卡掉落的太快了」）把简单档从 78px/s 降到 56px/s，
+   *     反应时间从 5.9s 拉到 8.0s，给新手留足找键的时间。
+   *
+   * 六、生成间隔必须跟着掉落速度一起改，否则会被同屏上限卡住：
+   *     同屏稳态 ≈ 存活时间 / 生成间隔 = (688+30)/速度 / 间隔
+   *     三档都让「稳态 ≈ maxOnScreen」，这样 HUD 上写的「每 X 秒一只」就是真实节奏：
+   *       简单 718/56=12.8s ÷ 2.0s ≈ 6 只 = 上限 6
+   *       一般 718/78= 9.2s ÷ 1.3s ≈ 7 只 = 上限 7
+   *       困难 718/101=7.1s ÷ 0.9s ≈ 8 只 = 上限 8
+   *     v5 只改了掉落速度没改间隔，结果是「字母掉得慢但一屏挤满 6 只、刷新被上限拖住」。
    */
   var DIFFICULTY = {
     easy: {
       key: 'easy', label: '简单', labelEn: 'Easy',
-      fallSpeed: 1.0, spawnInterval: 1300, maxMiss: 5,
+      fallSpeed: 0.72, spawnInterval: 2000, maxMiss: 5,
       scoreMul: 1.0, shieldChance: 0, color: '#4ade80',
-      keyRate: 0.77, maxOnScreen: 6
+      keyRate: 0.50, maxOnScreen: 6
     },
     normal: {
       key: 'normal', label: '一般', labelEn: 'Normal',
-      fallSpeed: 1.35, spawnInterval: 1000, maxMiss: 3,
+      fallSpeed: 1.00, spawnInterval: 1300, maxMiss: 3,
       scoreMul: 1.5, shieldChance: 0.1, color: '#fbbf24',
-      keyRate: 1.00, maxOnScreen: 7
+      keyRate: 0.77, maxOnScreen: 7
     },
     hard: {
       key: 'hard', label: '困难', labelEn: 'Hard',
-      fallSpeed: 1.65, spawnInterval: 750, maxMiss: 2,
+      fallSpeed: 1.30, spawnInterval: 900, maxMiss: 2,
       scoreMul: 2.2, shieldChance: 0.25, color: '#f87171',
-      keyRate: 1.33, maxOnScreen: 8
+      keyRate: 1.11, maxOnScreen: 8
     }
   };
+
+  /**
+   * 成长平衡（v6，2026-12-04 用户要求）
+   *
+   * 用户反馈两件事：① 简单档掉得太快 ② 自动射速太快，不能一上来就哒哒哒。
+   * 所以这里把「射速」和「怪物血量」做成一对同步增长的曲线，让「每只怪要打多久」
+   * （TTK = 血 / 射速）在整个成长过程中基本恒定，玩家变强不会变成无脑扫射，
+   * 怪物变强也不会变成打不动。
+   *
+   *   Lv.1  射速 2.2 发/s · 血 5 发  → TTK 2.27s
+   *   Lv.30 射速 3.48 发/s · 血 9.1 发 → TTK 2.61s
+   *   Lv.60 射速 4.4 发/s · 血 13.5 发 → TTK 3.07s
+   *
+   * 章节再加一层血量系数（每章 +6%），后期章节的怪更硬，但硬在「血量+护甲」，
+   * 输入发射（字弹）依然是秒杀，保证打字永远是最优解。
+   */
+  var BALANCE = {
+    autoFireBase: 2.2,       // Lv.1 自动射速（发/秒）
+    autoFirePerLevel: 0.02,  // 每级 +2%
+    autoFireMax: 4.5,        // 射速上限（发/秒）
+    enemyHpBase: 5,          // Lv.1 第 1 章 普通怪需要的子弹数
+    enemyHpPerLevel: 0.028,  // 每级 +2.8%
+    chapterHpStep: 0.06,     // 每章 +6%
+    eliteHpMul: 2.0,         // 序列精英是普通怪的几倍血
+    bossHpMul: 3.0,          // Boss 再乘
+    note: 'TTK 恒定是核心：射速涨多少，血量就按比例涨多少'
+  };
+
+  // 由等级 + 章节算出本局的怪血量（子弹数）与射速，HUD 直接显示这两个数
+  function enemyHits(base, level, chapterId, bal) {
+    var b = bal || BALANCE;
+    var lv = Math.max(1, level || 1);
+    var ch = Math.max(1, chapterId || 1);
+    var mul = (1 + (lv - 1) * b.enemyHpPerLevel) * (1 + (ch - 1) * b.chapterHpStep);
+    return Math.max(2, Math.round((base || b.enemyHpBase) * mul));
+  }
+  function autoFireRate(level, bal) {
+    var b = bal || BALANCE;
+    var lv = Math.max(1, level || 1);
+    return Math.min(b.autoFireMax, b.autoFireBase * (1 + (lv - 1) * b.autoFirePerLevel));
+  }
 
   // 玩家能力档位（只作设计依据与自检，不参与运行时计算）
   var PLAYER_PROFILE = {
@@ -117,8 +168,11 @@
 
   TS.config = {
     DIFFICULTY: DIFFICULTY,
+    BALANCE: BALANCE,
+    enemyHits: enemyHits,
+    autoFireRate: autoFireRate,
     PLAYER_PROFILE: PLAYER_PROFILE,
-    BALANCE_VERSION: 'v5-2026-12-04',
+    BALANCE_VERSION: 'v6-2026-12-04',
     CHAR_SETS: CHAR_SETS,
     CHAPTERS: CHAPTERS,
     LEVELS_PER_CHAPTER: LEVELS_PER_CHAPTER,
@@ -141,17 +195,16 @@
       maxKeyCost: 3.4,        // 生成间隔随章节字符数放大的上限（防单词章节过稀）
       spawnRetryMs: 220,      // 同屏满员时的重试间隔
       charBulletSpeed: 900,   // 字弹速度（输入模式，比普通子弹快）
-      // 自动射击的击杀成本：每秒约 5.5 发，7 发≈1.3 秒一只
-      // 简单档 1.45s 一只 → 子弹勉强跟得上，字母能落到画面中部才被打掉
-      // 一般/困难刷新更快 → 光靠子弹会漏，逼玩家动手打字符（这才是打字游戏的核心）
-      normalHitsToKill: 7,    // 普通子弹打掉小怪的发数
-      eliteHitsToKill: 14,    // 普通子弹打掉精英的发数
+      // 旧字段：v6 起子弹击杀数改为按等级/章节动态计算（见 BALANCE.enemyHits），
+      // 这两个值仅作为无等级信息时的兜底
+      normalHitsToKill: 5,    // 普通子弹打掉小怪的发数（兜底）
+      eliteHitsToKill: 10,    // 普通子弹打掉精英的发数（兜底）
       inputScoreMul: 1.5,     // 输入模式击杀分数倍率
       perfectScoreMul: 3,     // 完美序列击杀倍率
       sequenceEliteEvery: 6,  // 每隔 N 只出一个序列精英
       bossEvery: 20,          // 每隔 N 只出一个 Boss
       bulletTurnRate: 6.5,    // 普通子弹最大转向速率（弧度/秒），产生曲线追踪
-      fireInterval: 0.18,     // 自动开火间隔（秒）
+      fireInterval: 0.45,     // 自动开火间隔（秒）兜底值，实际由 BALANCE.autoFireBase 推导
       idleFireRetry: 0.1,     // 没有可打目标时的开火重试间隔（秒）
       minSpawnGap: 78,        // 新怪与现有怪的最小横向间距，避免距离并列
       sameDistEps: 2          // 判定「距离相同」的容差（px）

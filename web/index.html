@@ -128,6 +128,7 @@
       <div class="ts-hud-left">
         <div class="ts-hud-score" id="ts-score">0</div>
         <div class="ts-hud-info" id="ts-levelinfo">第1章</div>
+        <div class="ts-hud-metrics" id="ts-metrics"></div>
         <div class="ts-hud-mode" id="ts-firemode">自动射击</div>
       </div>
       <div class="ts-hud-right">
@@ -174,6 +175,7 @@
       <button class="ts-diff-btn" data-diff="easy">简单 · 慢速 · 容错5 · 分数×1</button>
       <button class="ts-diff-btn" data-diff="normal">一般 · 中速 · 容错3 · 分数×1.5</button>
       <button class="ts-diff-btn" data-diff="hard">困难 · 快速 · 容错2 · 有护盾怪 · 分数×2.2</button>
+      <button class="ts-btn small" id="ts-diff-sweep" style="width:100%;text-align:center;margin-bottom:8px">扫荡本关</button>
       <button class="ts-btn small" id="ts-diff-cancel" style="width:100%;text-align:center">取消</button>
     </div>
   </div>
@@ -192,6 +194,7 @@
 <script src="../core/engine.js"></script>
 <script src="../core/storage.js"></script>
 <script src="../core/platform.js"></script>
+<script src="../core/debug.js"></script>
 <script src="../core/game.js"></script>
 <script src="main.js"></script>
 </body>

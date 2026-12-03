@@ -28,6 +28,7 @@
     this._bindEngine();
     this._syncEngineStats();
     this._bindGlobalAudio();
+    this._mountDebug();
   }
 
   // 全局按钮点击音效：任何按钮/可点元素点击都发声（用户 2026-12-03 要求）
@@ -54,6 +55,136 @@
       var a = this.engine && this.engine.audio;
       if (a && a.enabled !== false) fn(a);
     } catch (e) { /* 音效失败不影响玩法 */ }
+  };
+
+  // ---------- 调试面板（v6）----------
+  // 面板本体是通用件 core/debug.js；这里只描述「本游戏有哪些数字可以调」。
+  // 小游戏端没有 DOM，TS.Debug.available = false，自动跳过。
+  GameApp.prototype._mountDebug = function () {
+    var D = TS.Debug;
+    if (!D || !D.available) return;
+    var self = this;
+    var T = CFG.TUNING, B = CFG.BALANCE, DIFF = CFG.DIFFICULTY;
+    var p = this.profile;
+
+    D.mount({
+      title: '字弹突击 · 数值调试',
+      onApply: function () { self._applyBalance(); }
+    });
+
+    var live = function () { return self._applyBalance(); };
+
+    D.group('掉落速度（倍率 × 78 = px/s）');
+    D.number(DIFF.easy, 'fallSpeed', { label: '简单', unit: '×', min: 0.2, max: 3, step: 0.01, digits: 2, apply: live });
+    D.number(DIFF.normal, 'fallSpeed', { label: '一般', unit: '×', min: 0.2, max: 3, step: 0.01, digits: 2, apply: live });
+    D.number(DIFF.hard, 'fallSpeed', { label: '困难', unit: '×', min: 0.2, max: 3, step: 0.01, digits: 2, apply: live });
+    D.number(T, 'baseFallSpeed', { label: '基准速度', unit: 'px/s', min: 20, max: 200, step: 1, apply: live });
+
+    D.group('出生节奏');
+    D.number(DIFF.easy, 'spawnInterval', { label: '简单间隔', unit: 'ms', min: 300, max: 4000, step: 50, apply: live });
+    D.number(DIFF.normal, 'spawnInterval', { label: '一般间隔', unit: 'ms', min: 300, max: 4000, step: 50, apply: live });
+    D.number(DIFF.hard, 'spawnInterval', { label: '困难间隔', unit: 'ms', min: 300, max: 4000, step: 50, apply: live });
+    D.number(DIFF.easy, 'maxOnScreen', { label: '简单同屏', unit: '只', min: 2, max: 16, step: 1, apply: live });
+    D.number(DIFF.normal, 'maxOnScreen', { label: '一般同屏', unit: '只', min: 2, max: 16, step: 1, apply: live });
+    D.number(DIFF.hard, 'maxOnScreen', { label: '困难同屏', unit: '只', min: 2, max: 16, step: 1, apply: live });
+    D.number(DIFF.easy, 'maxMiss', { label: '简单容错', unit: '次', min: 1, max: 20, step: 1, apply: live });
+
+    D.group('射速与怪血量（TTK 恒定）');
+    D.number(B, 'autoFireBase', { label: 'Lv1 射速', unit: '发/s', min: 0.5, max: 12, step: 0.1, digits: 1, apply: live });
+    D.number(B, 'autoFirePerLevel', { label: '每级射速', unit: '+%', min: 0, max: 0.1, step: 0.002, digits: 3, apply: live });
+    D.number(B, 'autoFireMax', { label: '射速上限', unit: '发/s', min: 1, max: 20, step: 0.1, digits: 1, apply: live });
+    D.number(B, 'enemyHpBase', { label: 'Lv1 怪血', unit: '发', min: 1, max: 60, step: 1, apply: live });
+    D.number(B, 'enemyHpPerLevel', { label: '每级怪血', unit: '+%', min: 0, max: 0.15, step: 0.002, digits: 3, apply: live });
+    D.number(B, 'chapterHpStep', { label: '每章怪血', unit: '+%', min: 0, max: 0.3, step: 0.01, digits: 2, apply: live });
+
+    D.group('交战线与子弹');
+    D.number(T, 'engageRatio', { label: '交战线', unit: '比例', min: 0.05, max: 0.8, step: 0.01, digits: 2, apply: live });
+    D.number(T, 'bulletSpeed', { label: '子弹速度', unit: 'px/s', min: 200, max: 2000, step: 20, apply: live });
+    D.number(T, 'bulletTurnRate', { label: '转向速率', unit: 'rad/s', min: 0, max: 20, step: 0.5, digits: 1, apply: live });
+    D.number(T, 'minSpawnGap', { label: '最小间距', unit: 'px', min: 20, max: 200, step: 2, apply: live });
+    D.number(T, 'sequenceEliteEvery', { label: '序列怪每', unit: '只', min: 2, max: 30, step: 1, apply: live });
+    D.number(T, 'bossEvery', { label: 'Boss 每', unit: '只', min: 3, max: 60, step: 1, apply: live });
+
+    D.group('存档速改（只影响本地存档）');
+    D.action('金币 +10000', function () { p.coins = (p.coins || 0) + 10000; self.storage.saveProfile(p); self._renderMenu(); self._toast('金币 +10000'); }, 'gold');
+    D.action('体力补满', function () { TS.Economy.recover(p); p.stamina = p.staminaMax; self.storage.saveProfile(p); self._renderMenu(); self._toast('体力已补满'); });
+    D.action('等级 +5', function () {
+      TS.Growth.ensure(p);
+      p.playerStats.level += 5;
+      p.playerStats.points = (p.playerStats.points || 0) + 15;
+      TS.Growth.recalc(p); self.storage.saveProfile(p); self._syncEngineStats(); self._renderMenu(); self._toast('等级 +5');
+    });
+    D.action('食物 +50', function () { p.food = (p.food || 0) + 50; self.storage.saveProfile(p); self._toast('食物 +50'); });
+    D.action('技能书 +5', function () { p.skillBooks = (p.skillBooks || 0) + 5; self.storage.saveProfile(p); self._toast('技能书 +5'); });
+    D.action('各档蛋 +1', function () {
+      TS.Pet.addEgg(p, 'common'); TS.Pet.addEgg(p, 'rare'); TS.Pet.addEgg(p, 'epic');
+      self.storage.saveProfile(p); self._toast('三种蛋各 +1');
+    });
+    D.action('蛋立即成熟', function () {
+      (p.eggs || []).forEach(function (e) { e.start = 0; });
+      self.storage.saveProfile(p); self._toast('所有蛋已成熟');
+    });
+    D.action('解锁全部关卡', function () {
+      p.stars = p.stars || {};
+      CFG.CHAPTERS.forEach(function (ch) {
+        for (var i = 0; i < CFG.LEVELS_PER_CHAPTER; i++) p.stars[ch.id + '-' + i] = 3;
+      });
+      self.storage.saveProfile(p); self._toast('全部关卡已点亮');
+    }, 'gold');
+    D.action('清空进度', function () {
+      p.stars = {}; p.levelDifficulty = {};
+      self.storage.saveProfile(p); self._toast('进度已清空');
+    }, 'danger');
+    D.group('说明');
+    D.custom(function (box) {
+      var s = document.createElement('div');
+      s.className = 'dbg-note';
+      s.innerHTML = '掉落 px/s = 基准速度 × 难度倍率。<br>' +
+        'TTK = 怪血 ÷ 射速，改这两个数时保持比值不变才不会破坏平衡。<br>' +
+        '「F2」开关面板，Esc 关闭。';
+      box.appendChild(s);
+    });
+  };
+
+  // 调试面板改完数值后：重算引擎的射速/血量/交战线，并刷新 HUD 与难度文案
+  GameApp.prototype._applyBalance = function () {
+    var e = this.engine;
+    if (e) {
+      var lv = (this.profile.playerStats.final && this.profile.playerStats.final.level) || 1;
+      e.engageY = Math.max(e.H * CFG.TUNING.engageRatio, CFG.TUNING.minEngageY);
+      e.autoRate = CFG.autoFireRate(lv);
+      e.fireInterval = 1 / e.autoRate;
+      e.enemyHpHits = CFG.enemyHits(0, lv, e.chapterId || 1);
+      if (e.difficulty) {
+        e.spawnInterval = e.difficulty.spawnInterval * e._keyCost(e.charPool);
+        e.maxOnScreen = e.difficulty.maxOnScreen || 8;
+        e.metrics = {
+          level: lv,
+          fallSpeed: Math.round(CFG.TUNING.baseFallSpeed * e.difficulty.fallSpeed),
+          fireRate: +e.autoRate.toFixed(1),
+          hits: e.enemyHpHits,
+          ttk: +(e.enemyHpHits / e.autoRate).toFixed(1),
+          intervalMs: Math.round(e.spawnInterval)
+        };
+      }
+    }
+    this._renderMetrics();
+    this._refreshDiffLabels();
+  };
+
+  // 难度按钮上的数值由配置实时生成，改完数值不用改文案
+  GameApp.prototype._refreshDiffLabels = function () {
+    var root = this.root;
+    if (!root || !root.querySelectorAll) return;
+    var T = CFG.TUNING;
+    root.querySelectorAll('.ts-diff-btn[data-diff]').forEach(function (btn) {
+      var d = CFG.DIFFICULTY[btn.dataset.diff];
+      if (!d) return;
+      var speed = Math.round(T.baseFallSpeed * d.fallSpeed);
+      btn.innerHTML = '<span class="ts-diff-name">' + d.label + '</span>' +
+        '<span class="ts-diff-meta">' + speed + 'px/s · 每 ' + (d.spawnInterval / 1000).toFixed(2) +
+        's 一只 · 容错 ' + d.maxMiss + ' · 分数 ×' + d.scoreMul + '</span>';
+    });
   };
 
   // 把角色最终属性 + 武器特效 + 出战宠同步给引擎
@@ -141,9 +272,11 @@
       charPool: pool,
       mode: 'level',
       fireMode: this.fireMode,
+      chapterId: chapterId,
       charStats: this.profile.playerStats.final
     });
     this._setLevelInfo(chapterId, levelIndex, difficulty);
+    this._renderMetrics();
   };
 
   GameApp.prototype.startDaily = function (difficulty) {
@@ -264,6 +397,24 @@
     if (title) { el.textContent = title; return; }
     var ch = CFG.CHAPTERS[chapterId - 1];
     el.textContent = '第' + chapterId + '章 ' + ch.name + ' · 第' + (levelIndex + 1) + '关 · ' + difficulty.label;
+  };
+
+  // v6：把「掉落速度 / 自动射速 / 怪血量」露给玩家看（用户要求数值可见，
+  // 否则「为什么这只怪打不死」「为什么字掉这么快」全靠猜）
+  GameApp.prototype._renderMetrics = function () {
+    var el = this.root.querySelector('#ts-metrics');
+    if (!el) return;
+    var m = this.engine.metrics || {};
+    if (!m.fallSpeed) { el.textContent = ''; return; }
+    var parts = [
+      '掉落 ' + m.fallSpeed + 'px/s',
+      '射速 ' + (m.fireRate || 0).toFixed(1) + '发/s',
+      '怪血 ' + m.hits + '发',
+      'TTK ' + (m.ttk || 0).toFixed(1) + 's'
+    ];
+    el.innerHTML = parts.map(function (t, i) {
+      return '<span class="ts-metric' + (i === 0 ? ' speed' : (i === 1 ? ' rate' : '')) + '">' + t + '</span>';
+    }).join('');
   };
 
   // ---------- 结算 ----------
@@ -470,68 +621,130 @@
     var p = this.profile;
     var box = this.root.querySelector('#ts-level-list');
     if (!box) return;
-    box.innerHTML = '';
-    // 扫荡次数条（用户要求：已通关关卡一键扫荡）
-    var sweepBar = document.createElement('div');
-    sweepBar.className = 'ts-sweep-bar';
+    // 默认展示「玩家当前正在推进的章节」
+    if (!this.uiChapter) this.uiChapter = this._currentChapter();
+    if (this.uiChapter > CFG.CHAPTERS.length) this.uiChapter = CFG.CHAPTERS.length;
+    var chId = this.uiChapter;
+    var ch = CFG.CHAPTERS[chId - 1];
+    var levels = CFG.LEVELS_PER_CHAPTER;
+    var html = '';
+
+    // 章节切换条
+    html += '<div class="ts-stage-bar">' +
+      '<button class="ts-stage-arrow" data-chstep="-1" ' + (chId <= 1 ? 'disabled' : '') + '>‹</button>' +
+      '<div class="ts-stage-title" style="--ch-color:' + ch.color + '">' +
+      '<b>第' + ch.id + '章 · ' + ch.name + '</b>' +
+      '<small>' + this._chapterStars(ch.id) + '/' + (levels * 3) + ' ★ · ' + ch.desc + '</small></div>' +
+      '<button class="ts-stage-arrow" data-chstep="1" ' + (chId >= CFG.CHAPTERS.length ? 'disabled' : '') + '>›</button>' +
+      '</div>';
+
+    // 章节小圆点（点一下直接跳章）
+    html += '<div class="ts-stage-chips">';
+    CFG.CHAPTERS.forEach(function (c) {
+      var un = self._chapterUnlocked(c.id);
+      html += '<button class="ts-stage-chip' + (c.id === chId ? ' active' : '') + (un ? '' : ' locked') +
+        '" data-goto-ch="' + c.id + '" style="--ch-color:' + c.color + '" title="' +
+        (un ? c.name : '未解锁') + '">' + c.id + '</button>';
+    });
+    html += '</div>';
+
+    // 关卡卡片带（横向滚动）
+    html += '<div class="ts-stage-strip">';
+    for (var i = 0; i < levels; i++) {
+      var key = ch.id + '-' + i;
+      var st = (p.stars || {})[key] || 0;
+      var unlocked = this._levelUnlocked(ch.id, i);
+      var cleared = st > 0;
+      var current = unlocked && !cleared;
+      var cls = 'ts-stage-card' + (cleared ? ' cleared' : '') + (current ? ' current' : '') + (unlocked ? '' : ' locked');
+      var medals = '';
+      for (var m = 0; m < 3; m++) medals += '<i class="' + (m < st ? 'on' : '') + '"></i>';
+      html += '<div class="ts-stage-cell">' +
+        '<button class="' + cls + '" data-ch="' + ch.id + '" data-lv="' + i + '" ' +
+        (unlocked ? '' : 'disabled ') + 'style="--ch-color:' + ch.color + '">' +
+        '<span class="ts-stage-medals">' + medals + '</span>' +
+        '<span class="ts-stage-art">' + TS.Assets.stageSvg(ch.id, i) + '</span>' +
+        (unlocked ? '' : '<span class="ts-stage-lock">锁</span>') +
+        '<span class="ts-stage-plate">第 ' + (i + 1) + ' 关' +
+        (cleared ? '<em>' + st + '★</em>' : '') + '</span>' +
+        '</button>' +
+        '</div>';
+      // 连接箭头：前一关点亮才连上（用户要求「一个关卡点亮后才能自动连接后续关卡」）
+      if (i < levels - 1) {
+        html += '<span class="ts-stage-link' + (cleared ? ' on' : '') + '">➤</span>';
+      }
+    }
+    html += '</div>';
+
+    // 进度提示 + 扫荡
     var left = TS.Economy.sweepLeft(p);
-    sweepBar.innerHTML = '<span>扫荡剩余 <b>' + left + '</b>/' + TS.Economy.sweepLimit(p) + ' 次</span>' +
-      '<button class="ts-btn small" id="ts-sweep-ad" title="看广告后额外 +1 次扫荡，每天最多 5 次">看广告 +1 次</button>';
-    box.appendChild(sweepBar);
-    var self2 = this;
-    sweepBar.querySelector('#ts-sweep-ad').onclick = function () {
-      self2.platform.showRewarded(TS.Platform.adId('sweep', self2.platform.name), '增加扫荡机会')
+    html += '<div class="ts-stage-tip">' + (this._chapterUnlocked(ch.id)
+      ? '点亮一关，下一关自动连通 · 点卡片选难度' : '通关上一章的最后一关才会解锁本章') + '</div>';
+    html += '<div class="ts-sweep-bar"><span>扫荡剩余 <b>' + left + '</b>/' + TS.Economy.sweepLimit(p) + ' 次</span>' +
+      '<button class="ts-btn small" id="ts-sweep-ad" title="看广告后额外 +1 次扫荡，每天最多 5 次">看广告 +1 次</button></div>';
+
+    box.innerHTML = html;
+
+    // 事件绑定
+    box.querySelectorAll('[data-chstep]').forEach(function (b) {
+      b.onclick = function () {
+        self.uiChapter = Math.min(CFG.CHAPTERS.length, Math.max(1, self.uiChapter + parseInt(b.dataset.chstep, 10)));
+        self._renderLevels();
+      };
+    });
+    box.querySelectorAll('[data-goto-ch]').forEach(function (b) {
+      b.onclick = function () { self.uiChapter = parseInt(b.dataset.gotoCh, 10); self._renderLevels(); };
+    });
+    box.querySelectorAll('.ts-stage-card').forEach(function (b) {
+      b.onclick = function () {
+        self._openDifficulties(parseInt(b.dataset.ch, 10), parseInt(b.dataset.lv, 10));
+      };
+    });
+    var adBtn = box.querySelector('#ts-sweep-ad');
+    if (adBtn) adBtn.onclick = function () {
+      self.platform.showRewarded(TS.Platform.adId('sweep', self.platform.name), '增加扫荡机会')
         .then(function (ok) {
           if (!ok) return;
-          var r = TS.Economy.watchSweep(self2.profile);
-          self2.storage.saveProfile(self2.profile);
-          self2._toast(r.ok ? ('扫荡机会 +1（剩 ' + r.left + ' 次）') : '今日扫荡广告次数已用完');
-          self2._renderLevels();
+          var r = TS.Economy.watchSweep(self.profile);
+          self.storage.saveProfile(self.profile);
+          self._toast(r.ok ? ('扫荡机会 +1（剩 ' + r.left + ' 次）') : '今日扫荡广告次数已用完');
+          self._renderLevels();
         });
     };
-    CFG.CHAPTERS.forEach(function (ch) {
-      var card = document.createElement('div');
-      card.className = 'ts-chapter';
-      card.style.setProperty('--ch-color', ch.color);
-      var unlocked = self._chapterUnlocked(ch.id);
-      card.innerHTML =
-        '<div class="ts-chapter-head"><span class="ts-chapter-name">第' + ch.id + '章 ' + ch.name + '</span>' +
-        '<span class="ts-chapter-stars">' + self._chapterStars(ch.id) + '/15 ★</span></div>' +
-        '<div class="ts-chapter-desc">' + ch.desc + (unlocked ? '' : ' · 需前一章满 6 星') + '</div>';
-      var levels = document.createElement('div');
-      levels.className = 'ts-levels';
+    // 把当前关卡滚到视野中间
+    // 注意：卡片外面还套了 position:relative 的 .ts-stage-cell，用 offsetLeft 会拿到 0，
+    // 必须用 getBoundingClientRect 差值算，否则永远滚不动
+    var strip = box.querySelector('.ts-stage-strip');
+    var cur = box.querySelector('.ts-stage-card.current') || box.querySelector('.ts-stage-card');
+    if (strip && cur) {
+      var sr = strip.getBoundingClientRect(), cr = cur.getBoundingClientRect();
+      strip.scrollLeft = Math.max(0, strip.scrollLeft + (cr.left - sr.left) - (strip.clientWidth - cr.width) / 2);
+    }
+  };
+
+  // 玩家当前推进到第几章（第一个还有未通关关卡的章节）
+  GameApp.prototype._currentChapter = function () {
+    var p = this.profile;
+    for (var c = 1; c <= CFG.CHAPTERS.length; c++) {
       for (var i = 0; i < CFG.LEVELS_PER_CHAPTER; i++) {
-        (function (idx) {
-          var btn = document.createElement('button');
-          var key = ch.id + '-' + idx;
-          var st = p.stars[key] || 0;
-          btn.className = 'ts-level';
-          btn.innerHTML = '<span>' + (idx + 1) + '</span><small>' + (st ? '★'.repeat(st) : '·') + '</small>';
-          btn.disabled = !unlocked;
-          btn.addEventListener('click', function () { self._openDifficulties(ch.id, idx); });
-          levels.appendChild(btn);
-          // 扫荡按钮：仅已通关关卡
-          if (st > 0) {
-            var swBtn = document.createElement('button');
-            swBtn.className = 'ts-level-sweep';
-            swBtn.textContent = '扫荡';
-            swBtn.title = '一键扫荡，消耗 2 体力拿奖励';
-            swBtn.addEventListener('click', function () { self._sweepLevel(ch.id, idx); });
-            levels.appendChild(swBtn);
-          }
-        })(i);
+        if (!((p.stars || {})[c + '-' + i] > 0)) return c;
       }
-      card.appendChild(levels);
-      box.appendChild(card);
-    });
+    }
+    return CFG.CHAPTERS.length;
+  };
+
+  // v6 顺序解锁：一关点亮才连下一关；章节之间靠「上一章最后一关」
+  GameApp.prototype._levelCleared = function (ch, lv) {
+    return ((this.profile.stars || {})[ch + '-' + lv] || 0) > 0;
+  };
+  GameApp.prototype._levelUnlocked = function (ch, lv) {
+    if (lv > 0) return this._levelCleared(ch, lv - 1);
+    if (ch <= 1) return true;
+    return this._levelCleared(ch - 1, CFG.LEVELS_PER_CHAPTER - 1);
   };
 
   GameApp.prototype._chapterUnlocked = function (id) {
-    if (id === 1) return true;
-    var prev = this.profile.stars || {};
-    var sum = 0;
-    for (var i = 0; i < CFG.LEVELS_PER_CHAPTER; i++) sum += (prev[(id - 1) + '-' + i] || 0);
-    return sum >= 6;
+    return this._levelUnlocked(id, 0);
   };
 
   GameApp.prototype._chapterStars = function (id) {
@@ -568,6 +781,14 @@
   GameApp.prototype._openDifficulties = function (chapterId, levelIndex) {
     var self = this;
     var modal = this.root.querySelector('#ts-difficulty');
+    // 标题带上关卡号，避免玩家忘了点的是哪一关
+    var h = modal.querySelector('h3');
+    if (h) {
+      var ch = CFG.CHAPTERS[chapterId - 1];
+      h.innerHTML = '第' + chapterId + '章 ' + ch.name + ' · 第' + (levelIndex + 1) + '关' +
+        '<small style="display:block;font-size:11px;color:var(--ts-dim);margin-top:2px">选择难度，难度越高分数倍率越高</small>';
+    }
+    this._refreshDiffLabels();
     modal.classList.add('active');
     modal.querySelectorAll('.ts-diff-btn').forEach(function (btn) {
       btn.onclick = function () {
@@ -576,6 +797,20 @@
         self.startLevel(chapterId, levelIndex, CFG.DIFFICULTY[key]);
       };
     });
+    var cancel = modal.querySelector('#ts-diff-cancel');
+    if (cancel) cancel.onclick = function () { modal.classList.remove('active'); };
+    // 已通关的关卡可以直接扫荡（原来放在卡片上会和奖牌挤在一起）
+    var sweepBtn = modal.querySelector('#ts-diff-sweep');
+    if (sweepBtn) {
+      var cleared = this._levelCleared(chapterId, levelIndex);
+      sweepBtn.style.display = cleared ? '' : 'none';
+      sweepBtn.textContent = '扫荡本关 · 消耗 ' + TS.data.STAMINA.cost.sweep + ' 体力（今日剩 ' +
+        TS.Economy.sweepLeft(this.profile) + ' 次）';
+      sweepBtn.onclick = function () {
+        modal.classList.remove('active');
+        self._sweepLevel(chapterId, levelIndex);
+      };
+    }
   };
 
   GameApp.prototype._renderDaily = function () {
@@ -732,18 +967,32 @@
 
     // 蛋区
     if (p.eggs.length) {
-      html += '<h4>孵化中的蛋</h4>';
+      html += '<h4>孵化中的蛋 <small class="ts-egg-coin">金币 ' + (p.coins || 0) + '</small></h4>';
       p.eggs.forEach(function (egg, i) {
         var ready = TS.Pet.eggReady(p, egg);
         var remain = TS.Pet.eggRemainMs(p, egg);
-        var txt = ready ? '可孵化' : Math.ceil(remain / 60000) + ' 分钟';
+        var mins = Math.ceil(remain / 60000);
+        var txt = ready ? '可孵化' : (mins >= 60 ? Math.floor(mins / 60) + ' 小时 ' + (mins % 60) + ' 分' : mins + ' 分钟');
         var q = EGQ[egg.tier] != null ? EGQ[egg.tier] : 1;
+        var acts;
+        if (ready) {
+          acts = '<button data-act="hatch" data-i="' + i + '" class="ts-egg-hatch">孵化</button>';
+        } else {
+          var qh = TS.Pet.hatchCoinQuote(p, i, 'half');
+          var qa = TS.Pet.hatchCoinQuote(p, i, 'all');
+          acts = '<div class="ts-egg-acts">' +
+            '<button data-act="speed" data-i="' + i + '">看广告 -' + Math.round(30) + '分</button>' +
+            '<button data-act="coin" data-mode="half" data-i="' + i + '" class="coin' + (qh.ok && qh.affordable ? '' : ' poor') +
+            '" title="花金币砍掉一半剩余时间">' + A.iconSvg('coin') + ' -50% · ' + (qh.cost || 0) + '</button>' +
+            '<button data-act="coin" data-mode="all" data-i="' + i + '" class="coin' + (qa.ok && qa.affordable ? '' : ' poor') +
+            '" title="花金币立即完成">' + A.iconSvg('coin') + ' 立即 · ' + (qa.cost || 0) + '</button>' +
+            '</div>';
+        }
         html += '<div class="ts-egg' + (ready ? ' ready' : '') + '">' +
           '<div class="ts-egg-art">' + A.eggSvg(q) + '</div>' +
           '<div class="ts-egg-info"><b>' + TS.data.EGGS[egg.tier].name + '</b>' +
           '<small>' + (ready ? '可以孵化了' : txt + ' 后孵化') + '</small></div>' +
-          (ready ? '<button data-act="hatch" data-i="' + i + '">孵化</button>'
-                 : '<button data-act="speed" data-i="' + i + '">看广告加速</button>') + '</div>';
+          acts + '</div>';
       });
     }
 
@@ -778,11 +1027,13 @@
     box.innerHTML = html;
 
     box.querySelectorAll('button[data-act]').forEach(function (btn) {
-      btn.onclick = function () { self._petAction(btn.dataset.act, parseInt(btn.dataset.i, 10)); };
+      btn.onclick = function () {
+        self._petAction(btn.dataset.act, parseInt(btn.dataset.i, 10), btn.dataset.mode);
+      };
     });
   };
 
-  GameApp.prototype._petAction = function (act, i) {
+  GameApp.prototype._petAction = function (act, i, extra) {
     var self = this;
     var p = this.profile;
     if (act === 'hatch') {
@@ -802,6 +1053,21 @@
           self.storage.saveProfile(p);
           self._renderPets();
         });
+      return;
+    } else if (act === 'coin') {
+      // 金币加速孵化（v6）：按剩余分钟计价，可砍一半或立即完成
+      var rc = TS.Pet.hatchSpeedupCoins(p, i, extra === 'all' ? 'all' : 'half');
+      if (!rc.ok) {
+        this._toast(rc.reason === 'no_coin' ? ('金币不足，需要 ' + rc.cost)
+          : (rc.reason === 'ready' ? '已经可以孵化了' : '加速失败'));
+        return;
+      }
+      this._sfx(function (a) { a.click(); });
+      this._toast(rc.ready ? ('-' + rc.cost + ' 金币，蛋已成熟') :
+        ('-' + rc.cost + ' 金币，还需 ' + Math.ceil(rc.remainMs / 60000) + ' 分钟'));
+      this.storage.saveProfile(p);
+      this._renderPets();
+      this._renderMenu();
       return;
     } else if (act === 'feed') {
       var rf = TS.Pet.feed(p, i, 1);

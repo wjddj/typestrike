@@ -38,7 +38,7 @@ function ok(name, cond) {
 }
 
 try {
-  ['data.js', 'economy.js', 'pet.js', 'growth.js', 'pronunciation.js'].forEach(load);
+  ['config.js', 'assets.js', 'data.js', 'economy.js', 'pet.js', 'growth.js', 'pronunciation.js'].forEach(load);
   const TS = sandbox.TypeStrike;
   const D = TS.data;
   const Eco = TS.Economy, Pet = TS.Pet, G = TS.Growth;
@@ -141,6 +141,43 @@ try {
   eq('宠物入库', p.pets.length, 1);
   eq('白品1技能槽', p.pets[0].skills.length, 1);
   eq('神话6技能槽', D.QUALITY[5].petSlots, 6);
+
+  console.log('== v6 金币加速孵化 ==');
+  p = { coins: 1000 }; Pet.ensure(p);
+  Pet.addEgg(p, 'common');
+  const q0 = Pet.hatchCoinQuote(p, 0, 'half');
+  ok('半程加速有报价', q0.ok && q0.cost > 0);
+  ok('半程砍掉一半时间', Math.abs(q0.cutMs - 3600000) < 5000);
+  eq('金币够时买得起', q0.affordable, true);
+  const r0 = Pet.hatchSpeedupCoins(p, 0, 'half');
+  ok('扣金币成功', r0.ok && p.coins === 1000 - q0.cost);
+  ok('剩余时间已减半', Pet.eggRemainMs(p, p.eggs[0]) <= 3605000);
+  const qa = Pet.hatchCoinQuote(p, 0, 'all');
+  ok('立即完成有报价', qa.ok && qa.cost > 0);
+  const ra = Pet.hatchSpeedupCoins(p, 0, 'all');
+  ok('金币立即完成', ra.ok && ra.ready && Pet.eggReady(p, p.eggs[0]));
+  const p2 = { coins: 0 }; Pet.ensure(p2); Pet.addEgg(p2, 'epic');
+  const bad = Pet.hatchSpeedupCoins(p2, 0, 'all');
+  ok('金币不足被拒', !bad.ok && bad.reason === 'no_coin' && p2.coins === 0);
+  ok('被拒后时间不变', !Pet.eggReady(p2, p2.eggs[0]));
+  ok('史诗蛋比普通蛋更贵', D.EGGS.epic.coinPerMin > D.EGGS.common.coinPerMin);
+  const p3 = {}; Pet.ensure(p3); Pet.addEgg(p3, 'rare');
+  const beforeAd = Pet.eggRemainMs(p3, p3.eggs[0]);
+  const spAd = Pet.hatchSpeedup(p3, 0);
+  ok('看广告加速真的缩短时间（v2 曾写成反向）', spAd.ok && Pet.eggRemainMs(p3, p3.eggs[0]) < beforeAd);
+
+  console.log('== v6 成长平衡（TTK 恒定） ==');
+  const C = TS.config;
+  [1, 30, 60].forEach(function (lv) {
+    const hits = C.enemyHits(0, lv, 1);
+    const rate = C.autoFireRate(lv);
+    const ttk = hits / rate;
+    ok('Lv' + lv + ' TTK 落在 2.0~3.2s（实测 ' + ttk.toFixed(2) + 's）', ttk >= 2 && ttk <= 3.2);
+  });
+  ok('射速随等级提升', C.autoFireRate(30) > C.autoFireRate(1));
+  ok('射速有上限', C.autoFireRate(99) <= C.BALANCE.autoFireMax + 1e-9);
+  ok('后期章节怪更硬', C.enemyHits(0, 1, 7) > C.enemyHits(0, 1, 1));
+  ok('后期关卡怪更硬', C.enemyHits(0, 60, 7) > C.enemyHits(0, 1, 1));
 
   console.log('== 宠物：合成 ==');
   p = {}; Pet.ensure(p);

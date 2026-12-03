@@ -567,3 +567,137 @@ html, body {
   font-size: 11px; cursor: pointer; white-space: nowrap;
 }
 .ts-go:hover { background: rgba(34, 211, 238, 0.28); }
+
+/* ============ v6：关卡卡片（参考 STAGE 图册式选择） ============ */
+.ts-stage-bar {
+  display: flex; align-items: center; gap: 8px;
+  margin: 4px 0 8px;
+}
+.ts-stage-arrow {
+  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 10px;
+  border: 1px solid var(--ts-line); background: rgba(30, 41, 80, 0.75);
+  color: var(--ts-cyan); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.ts-stage-arrow:disabled { opacity: .3; cursor: default; }
+.ts-stage-title { flex: 1; text-align: center; min-width: 0; }
+.ts-stage-title b {
+  display: block; font-size: 15px; color: var(--ch-color, #fff);
+  text-shadow: 0 0 12px var(--ch-color, transparent);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ts-stage-title small {
+  display: block; font-size: 10px; color: var(--ts-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ts-stage-chips { display: flex; justify-content: center; gap: 6px; margin-bottom: 6px; }
+.ts-stage-chip {
+  width: 24px; height: 24px; border-radius: 50%; cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(15, 23, 42, 0.8);
+  color: var(--ts-dim); font-size: 11px; font-weight: 700;
+}
+.ts-stage-chip.active {
+  border-color: var(--ch-color); color: #fff;
+  background: var(--ch-color); box-shadow: 0 0 12px -2px var(--ch-color);
+}
+.ts-stage-chip.locked { opacity: .4; }
+
+.ts-stage-strip {
+  display: flex; align-items: center; gap: 5px;
+  overflow-x: auto; overflow-y: hidden;
+  padding: 10px 6px 16px;
+  scroll-snap-type: x proximity;
+}
+.ts-stage-strip::-webkit-scrollbar { height: 4px; }
+.ts-stage-strip::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.35); border-radius: 4px; }
+
+.ts-stage-cell { position: relative; flex: 0 0 auto; scroll-snap-align: center; }
+.ts-stage-card {
+  position: relative; display: block; width: 116px; height: 156px;
+  padding: 0; border-radius: 13px; overflow: hidden; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: #0b1226;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  transition: transform 0.14s, box-shadow 0.2s, border-color 0.2s;
+}
+.ts-stage-card:active { transform: scale(.96); }
+.ts-stage-art, .ts-stage-art svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ts-stage-medals {
+  position: absolute; top: 5px; left: 0; right: 0; z-index: 2;
+  display: flex; justify-content: center; gap: 4px;
+}
+.ts-stage-medals i {
+  width: 13px; height: 13px; border-radius: 50%;
+  background: rgba(8, 14, 30, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+}
+.ts-stage-medals i.on {
+  background: radial-gradient(circle at 35% 28%, #fef3c7, #f59e0b 70%);
+  border-color: #fbbf24;
+  box-shadow: 0 0 7px rgba(251, 191, 36, 0.75);
+}
+.ts-stage-plate {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 7px; font-size: 11px; font-weight: 700; color: #e8eefc;
+  background: linear-gradient(0deg, rgba(4, 8, 20, 0.96), rgba(4, 8, 20, 0.55) 70%, transparent);
+}
+.ts-stage-plate em { font-style: normal; font-size: 10px; color: var(--ts-gold); }
+.ts-stage-card.cleared {
+  border-color: var(--ch-color);
+  box-shadow: 0 0 0 1px var(--ch-color), 0 6px 18px rgba(0, 0, 0, 0.5),
+    0 0 20px -6px var(--ch-color);
+}
+.ts-stage-card.current {
+  border-color: var(--ch-color);
+  animation: tsStagePulse 1.9s ease-in-out infinite;
+}
+@keyframes tsStagePulse {
+  0%, 100% { box-shadow: 0 0 0 1px var(--ch-color), 0 0 8px -3px var(--ch-color); }
+  50% { box-shadow: 0 0 0 2px var(--ch-color), 0 0 24px 0 var(--ch-color); }
+}
+.ts-stage-card.locked { filter: grayscale(.5) brightness(.62); cursor: not-allowed; }
+.ts-stage-lock {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  z-index: 3; padding: 3px 9px; border-radius: 8px; font-size: 11px;
+  background: rgba(2, 6, 18, 0.82); color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+.ts-stage-link {
+  flex: 0 0 auto; font-size: 12px; color: rgba(148, 163, 184, 0.3);
+  transition: color 0.25s, text-shadow 0.25s;
+}
+.ts-stage-link.on { color: var(--ts-cyan); text-shadow: 0 0 9px var(--ts-cyan); }
+.ts-stage-sweep {
+  position: absolute; right: 4px; top: 4px; z-index: 4;
+  padding: 1px 5px; border-radius: 6px; border: none; cursor: pointer;
+  background: rgba(251, 191, 36, 0.94); color: #3b2405;
+  font-size: 9px; font-weight: 800;
+}
+.ts-stage-tip { text-align: center; font-size: 11px; color: var(--ts-dim); margin: 2px 0 10px; }
+
+/* ============ v6：HUD 数值条 ============ */
+.ts-hud-metrics { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.ts-metric {
+  font-size: 10.5px; line-height: 1; padding: 3px 6px; border-radius: 5px;
+  background: rgba(15, 23, 42, 0.7); color: var(--ts-dim);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+.ts-metric.speed { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); }
+.ts-metric.rate { color: #fdba74; border-color: rgba(251, 146, 60, 0.45); }
+
+/* ============ v6：蛋的金币加速 ============ */
+.ts-egg-coin { font-size: 11px; font-weight: 400; color: var(--ts-gold); margin-left: 6px; }
+.ts-egg-acts { display: flex; flex-direction: column; gap: 4px; flex: 0 0 auto; }
+.ts-egg-acts button {
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+  padding: 5px 8px; border-radius: 8px; font-size: 11px; cursor: pointer;
+  border: 1px solid var(--ts-line); background: rgba(30, 41, 80, 0.85); color: var(--ts-text);
+}
+.ts-egg-acts button.coin { border-color: rgba(251, 191, 36, 0.45); color: var(--ts-gold); }
+.ts-egg-acts button.coin.poor { opacity: .45; }
+.ts-egg-acts button .ts-ico { width: 13px; height: 13px; }
+.ts-egg-hatch {
+  padding: 8px 14px; border-radius: 10px; border: none; cursor: pointer;
+  background: linear-gradient(180deg, #4ade80, #16a34a); color: #04250f;
+  font-weight: 800; font-size: 12px;
+}

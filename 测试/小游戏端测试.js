@@ -99,8 +99,32 @@ function testPlatform(dir, apiName, createFn) {
     // v5 交战线：把怪挪到线下才能被字符必杀
     app.engine.enemies.forEach(e => { e.text = '5'; e.y = app.engine.engageY + 80; });
     app.engine.typeChar('5');
+    // v6：关卡卡片页（纯 Canvas 绘制）必须能渲染且点亮规则正确
+    const ctx = app.ctx;
+    app.profile.stars = {};
+    app.selChapter = 1;
+    let levelsErr = null;
+    try {
+      app.buttons = [];
+      app._drawLevels(ctx, app.canvas.width, app.canvas.height);
+      if (!app.buttons.length) throw new Error('关卡卡片没有生成命中区');
+    } catch (e) { levelsErr = e.message; }
+    const chain = {
+      lv0: app._levelUnlocked(1, 0),
+      lv1Before: app._levelUnlocked(1, 1),
+      ch2Before: app._chapterUnlocked(2)
+    };
+    app.profile.stars['1-0'] = 3;
+    chain.lv1After = app._levelUnlocked(1, 1);
+    app.profile.stars['1-4'] = 1;
+    chain.ch2After = app._chapterUnlocked(2);
+    app.profile.stars = {};
+
     const result = {
-      platform: dir, ok: true,
+      platform: dir, ok: !levelsErr,
+      stage: levelsErr ? 'drawLevels' : undefined,
+      err: levelsErr || undefined,
+      levels: chain,
       platformName: platform.name,
       score: app.engine.score,
       combo: app.engine.combo,

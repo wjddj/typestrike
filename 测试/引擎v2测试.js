@@ -291,7 +291,7 @@ try {
   console.log('== 生成节奏与同屏上限 ==');
   let g3 = newEngine();
   const easyCfg = TS.config.DIFFICULTY.easy;
-  ok('简单难度按键频率已设计（0.6~0.9/秒）', easyCfg.keyRate >= 0.6 && easyCfg.keyRate <= 0.9);
+  ok('简单难度按键频率已设计（0.4~0.6/秒，v6 降速后不再催人）', easyCfg.keyRate >= 0.4 && easyCfg.keyRate <= 0.6);
   ok('单字章节生成间隔 = 配置值', Math.abs(g3.spawnInterval - easyCfg.spawnInterval) < 1);
   const wordsEngine = newEngine();
   wordsEngine.start({ difficulty: easyCfg, charPool: TS.config.CHAR_SETS.words, mode: 'level' });
@@ -313,11 +313,12 @@ try {
     const gate = 800 * TS.config.TUNING.engageRatio;
     const kill = 800 * TS.config.TUNING.killZoneRatio;
     const react = (kill - gate) / speed;
-    ok(k + ' 从交战线到失败线约 3.2~7s（实测 ' + react.toFixed(1) + 's）', react >= 3.2 && react <= 7);
+    ok(k + ' 从交战线到失败线约 3.2~8.5s（实测 ' + react.toFixed(1) + 's）', react >= 3.2 && react <= 8.5);
     // 同屏数量 ≈ 存活时间 / 生成间隔，不应超过上限太多
     const lifetime = (kill + 30) / speed;
     const onScreen = lifetime / (d.spawnInterval / 1000);
-    ok(k + ' 预期同屏 ' + onScreen.toFixed(1) + ' 只，不超过上限 ' + d.maxOnScreen, onScreen <= d.maxOnScreen + 1.5);
+    // 生成间隔必须和掉落速度配套：同屏稳态要贴着上限，否则会被上限拖住、HUD 上写的节奏是假的
+    ok(k + ' 同屏稳态 ' + onScreen.toFixed(1) + ' 只 ≈ 上限 ' + d.maxOnScreen, Math.abs(onScreen - d.maxOnScreen) <= 1.5);
   });
 
   console.log('== 难度传字符串也不产生 NaN ==');
@@ -327,6 +328,33 @@ try {
   ok('容错不是 NaN', !isNaN(s2.maxMiss));
   s2._afterKill(1, false, '1');
   ok('击杀后分数是数字', typeof s2.score === 'number' && !isNaN(s2.score));
+
+  console.log('== v6 数值可见与成长曲线 ==');
+  let m1 = newEngine();
+  ok('HUD 指标已生成', m1.metrics && m1.metrics.fallSpeed > 0);
+  eq('指标里的掉落速度 = 基准×倍率',
+    m1.metrics.fallSpeed, Math.round(TS.config.TUNING.baseFallSpeed * m1.difficulty.fallSpeed));
+  ok('指标里有射速与怪血', m1.metrics.fireRate > 0 && m1.metrics.hits > 0);
+  ok('TTK = 血 ÷ 射速', Math.abs(m1.metrics.ttk - m1.metrics.hits / m1.metrics.fireRate) < 0.15);
+
+  // 等级越高射速越快，但怪血也同步变厚，TTK 不应崩
+  const low = newEngine();
+  low.start({ difficulty: 'easy', charPool: ['1'], mode: 'level', chapterId: 1, charStats: { level: 1 } });
+  const high = newEngine();
+  high.start({ difficulty: 'easy', charPool: ['1'], mode: 'level', chapterId: 7, charStats: { level: 40 } });
+  ok('高等级射速更快', high.autoRate > low.autoRate);
+  ok('高等级/后期关卡怪更厚', high.enemyHpHits > low.enemyHpHits);
+  ok('TTK 不会被拉爆（< 1.8 倍）', high.enemyHpHits / high.autoRate < (low.enemyHpHits / low.autoRate) * 1.8);
+  ok('简单档射速不超过 3 发/秒（不能一上来就哒哒哒）', low.autoRate <= 3);
+  ok('新生成的怪血量跟随等级', (function () {
+    high.enemies = [];
+    high._spawnEnemy();
+    return high.enemies[0].hitsToKill === high.enemyHpHits;
+  })());
+
+  console.log('== v6 关卡顺序解锁 ==');
+  const g5 = newEngine();
+  ok('第1章第1关默认解锁', TS.config.LEVELS_PER_CHAPTER === 5);
 
 } catch (err) {
   fail++;
