@@ -180,6 +180,8 @@
     this.wrongShield = 0;                     // 错序叠加的护盾
     this.chars = opts.chars || null;          // 堆叠怪：显示的字符块（含 boss）
     this.hitsToKill = opts.hitsToKill || T.normalHitsToKill;
+    // 交战线：落到 armY 之后才能被击中，未到线时画成半透明并加虚线环
+    this.armY = (opts.armY === undefined ? undefined : opts.armY);
   }
   Enemy.prototype.update = function (dt, time) {
     this.y += this.speed * dt;
@@ -193,7 +195,10 @@
     var bob = Math.sin(this.phase) * 2;
     y += bob;
     var flash = this.flash > 0;
+    // 还没到交战线：半透明 + 虚线环，明确告诉玩家「现在打不掉」
+    var dim = this.armY !== undefined && this.y < this.armY;
     ctx.save();
+    if (dim) ctx.globalAlpha = 0.4;
 
     // 堆叠怪 / Boss：字符块拼成身体轮廓
     if (this.chars && this.chars.length > 1) {
@@ -256,6 +261,16 @@
       ctx.arc(x, y, r + 8 + this.wrongShield * 2, 0, Math.PI * 2);
       ctx.stroke();
       ctx.shadowBlur = 0;
+    }
+    // 未进入射程：虚线环提示「还打不到」
+    if (dim) {
+      ctx.strokeStyle = 'rgba(148,163,184,0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath();
+      ctx.arc(x, y, r + 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     ctx.fillStyle = flash ? '#fff' : 'rgba(10,15,35,0.9)';
     ctx.strokeStyle = flash ? '#fff' : this.color;
@@ -337,6 +352,11 @@
     this.difficulty = CFG.DIFFICULTY.easy;
     this.charPool = CFG.CHAR_SETS.digit;
     this.spawnTimer = 0;
+    // 交战线 / 生成节奏（start() 里会按难度与字符池重算）
+    this.engageY = Math.max(this.H * T.engageRatio, T.minEngageY);
+    this.spawnInterval = this.difficulty.spawnInterval;
+    this.maxOnScreen = this.difficulty.maxOnScreen || 8;
+    this._gateHintCd = 0;
 
     // 实体
     this.player = { x: this.W / 2, y: this.H - 90, w: 34, h: 34, invincible: 0 };
@@ -475,11 +495,12 @@
   };
 
   // 命中检测：给定逻辑坐标，返回被点中的字符怪（取最近的一个），否则 null
+  // 未越过交战线的怪不响应点击（否则点一下就能隔空秒掉还没落下来的字）
   Engine.prototype.hitTestAt = function (lx, ly) {
     var best = null, bestD = Infinity;
     for (var i = 0; i < this.enemies.length; i++) {
       var e = this.enemies[i];
-      if (e.dead) continue;
+      if (e.dead || !this._canHit(e)) continue;
       var r = (20 + e.text.length * 4) * (e.scale || 1) + 10; // 命中半径略大于绘制半径，好点
       var dx = lx - e.x, dy = ly - (e.y - (e.knock || 0));
       var d2 = dx * dx + dy * dy;
@@ -489,6 +510,22 @@
   };
 
   // ---------- 游戏控制 ----------
+
+  // 能否被击中：死了不行，没落到交战线也不行
+  // 用真实 y 判定而不是缓存标志位，任何来源的敌人（含测试里手搓的对象）都适用
+  Engine.prototype._canHit = function (e) {
+    return !!e && !e.dead && e.y >= this.engageY;
+  };
+
+  // 章节按键成本：平均每只怪要按几下（单词章节会放大生成间隔，保持按键压力一致）
+  Engine.prototype._keyCost = function (pool) {
+    if (!pool || !pool.length) return 1;
+    var sum = 0;
+    for (var i = 0; i < pool.length; i++) sum += String(pool[i]).length;
+    var avg = sum / pool.length;
+    return Math.min(T.maxKeyCost, Math.max(1, avg));
+  };
+
   Engine.prototype.start = function (cfg) {
     cfg = cfg || {};
     this.audio.resume();
@@ -497,6 +534,11 @@
     if (typeof diff === 'string') diff = CFG.DIFFICULTY[diff];
     this.difficulty = (diff && diff.scoreMul !== undefined) ? diff : CFG.DIFFICULTY.easy;
     this.charPool = cfg.charPool || CFG.CHAR_SETS.digit;
+    // 交战线与生成节奏：按当前难度和字符池重算（单词章节间隔更长，保持按键压力一致）
+    this.engageY = Math.max(this.H * T.engageRatio, T.minEngageY);
+    this.spawnInterval = this.difficulty.spawnInterval * this._keyCost(this.charPool);
+    this.maxOnScreen = this.difficulty.maxOnScreen || 8;
+    this._gateHintCd = 0;
     this.random = cfg.seed ? CFG.seededRandom(cfg.seed) : Math.random;
     this.mode = cfg.mode || 'level';
     this.fireMode = cfg.fireMode || this.fireMode || 'auto';
@@ -582,26 +624,43 @@
 
     // 自动开火：仅 auto 模式。input 模式改由 typeChar 发字弹
     // 目标优先锁定「距离最近」的敌人，子弹带转向形成曲线追踪
+    // 只打已经越过交战线的敌人，没有可打目标就不空放（避免子弹飞向干净的天空）
     if (this.fireMode === 'auto') {
       this._shootTimer -= dt;
       if (this._shootTimer <= 0) {
-        this._shootTimer = T.fireInterval;
-        var aim = this._nearestEnemy(this.player.x, this.player.y - 18);
-        this.bullets.push(new Bullet(this.player.x, this.player.y - 18, aim));
-        this.audio.shoot();
+        var aim = this._nearestEnemy(this.player.x, this.player.y - 18,
+          function (en) { return self._canHit(en); });
+        if (aim) {
+          this._shootTimer = T.fireInterval;
+          this.bullets.push(new Bullet(this.player.x, this.player.y - 18, aim));
+          this.audio.shoot();
+        } else {
+          this._shootTimer = T.idleFireRetry;
+        }
       }
     }
 
-    // 生成敌人
+    // 生成敌人：同屏数量到上限就先不生成，给玩家喘口气
     this.spawnTimer -= dt * 1000;
     if (this.spawnTimer <= 0) {
-      this.spawnTimer = this.difficulty.spawnInterval * rand(0.85, 1.15);
-      this._spawnEnemy();
+      var onScreen = 0;
+      for (var sci = 0; sci < this.enemies.length; sci++) {
+        var se0 = this.enemies[sci];
+        if (!se0.dead && se0.y > -20) onScreen++;
+      }
+      if (onScreen >= this.maxOnScreen) {
+        this.spawnTimer = T.spawnRetryMs;
+      } else {
+        this.spawnTimer = this.spawnInterval * rand(0.9, 1.1);
+        this._spawnEnemy();
+      }
     }
 
-    // 更新子弹：目标失效的子弹重新锁定最近的敌人（始终优先打最近的）
+    // 更新子弹：目标失效的子弹重新锁定最近的已进入射程的敌人
     this.bullets.forEach(function (b) {
-      if (!b.target || b.target.dead) b.target = self._nearestEnemy(b.x, b.y);
+      if (!b.target || b.target.dead) {
+        b.target = self._nearestEnemy(b.x, b.y, function (en) { return self._canHit(en); });
+      }
       b.update(dt);
     });
     this.bullets = this.bullets.filter(function (b) { return !b.dead; });
@@ -617,12 +676,13 @@
       else {
         for (var cei = 0; cei < this.enemies.length; cei++) {
           var ce = this.enemies[cei];
-          if (ce.dead || ce.sequence) continue;
+          if (ce.dead || ce.sequence || !this._canHit(ce)) continue;
           if (ce.text === cb.text || (/[a-zA-Z]/.test(cb.text) && ce.text.toLowerCase() === cb.text.toLowerCase())) {
             target = ce; break;
           }
         }
       }
+      if (target && !this._canHit(target)) target = null;
       if (target) {
         var cdx = cb.x - target.x, cdy = cb.y - target.y;
         var crr = (20 + target.text.length * 4) * target.scale;
@@ -665,11 +725,12 @@
     this.enemies = this.enemies.filter(function (e) { return !e.dead; });
 
     // 子弹碰撞：普通射击只能磨血，字符必杀才是主力
+    // 只有越过交战线的敌人才吃伤害
     for (var bi = 0; bi < this.bullets.length; bi++) {
       var b = this.bullets[bi];
       for (var ei = 0; ei < this.enemies.length; ei++) {
         var en = this.enemies[ei];
-        if (b.dead || en.dead) continue;
+        if (b.dead || en.dead || !this._canHit(en)) continue;
         var dx = b.x - en.x;
         var dy = b.y - en.y;
         var rr = 18 * en.scale;
@@ -699,6 +760,7 @@
     this.lightnings = this.lightnings.filter(function (l) { return l.life > 0; });
     if (this.shake > 0) this.shake -= dt * 26;
     if (this.flash > 0) this.flash -= dt * 4;
+    if (this._gateHintCd > 0) this._gateHintCd -= dt;
 
     this._updateCandidates();
     this._emit('tick', {
@@ -739,7 +801,10 @@
       if (x > to) x = to;
       var nearest = Infinity;
       for (var j = 0; j < this.enemies.length; j++) {
-        var d = Math.abs(this.enemies[j].x - x);
+        var en0 = this.enemies[j];
+        // 序列/Boss 带外框，实际比单字符宽一圈，按外框收窄可用间距，避免框被别的字压边
+        var pad = (en0.chars && en0.chars.length > 1) ? 30 : 0;
+        var d = Math.abs(en0.x - x) - pad;
         if (d < nearest) nearest = d;
       }
       if (nearest >= gap) return x;
@@ -760,7 +825,8 @@
         kind: 'boss',
         chars: bossSet.slice(),
         sequence: bossSet.slice(),
-        hitsToKill: T.eliteHitsToKill * 3
+        hitsToKill: T.eliteHitsToKill * 3,
+        armY: this.engageY
       }));
       this._emit('boss', { chars: bossSet });
       return;
@@ -775,7 +841,7 @@
       if (seq.length < 2) seq.push(pick(this.charPool));
       this.enemies.push(new Enemy(seq[0], x, -40, speed * 0.8, '#fbbf24', 0, 1.1, {
         kind: 'elite', chars: seq.slice(), sequence: seq.slice(),
-        hitsToKill: T.eliteHitsToKill
+        hitsToKill: T.eliteHitsToKill, armY: this.engageY
       }));
       return;
     }
@@ -786,7 +852,7 @@
     var scale = text.length > 2 ? 1.15 : 1;
     var color = this._colorFor(text);
     this.enemies.push(new Enemy(text, x, -30, speed, color, isShield ? 1 : 0, scale, {
-      kind: 'normal', hitsToKill: T.normalHitsToKill
+      kind: 'normal', hitsToKill: T.normalHitsToKill, armY: this.engageY
     }));
   };
 
@@ -822,8 +888,11 @@
     ch = String(ch);
 
     // 序列怪优先：若当前要求字符与输入一致，推进序列；否则重置并加护盾
+    // 只有已经落到交战线之后的序列怪才能被推进（未到线时输入无效，也不惩罚）
     var self = this;
-    var seqEnemies = this.enemies.filter(function (e) { return e.sequence && !e.dead; });
+    var seqEnemies = this.enemies.filter(function (e) {
+      return e.sequence && !e.dead && self._canHit(e);
+    });
     for (var si = 0; si < seqEnemies.length; si++) {
       var se = seqEnemies[si];
       var want = se.sequence[se.seqIndex];
@@ -852,7 +921,7 @@
     // 输错时只惩罚「距离最近」的那只序列怪（避免一刀切把所有序列怪都重置）
     if (seqEnemies.length) {
       var nearestSeq = this._nearestEnemy(this.player.x, this.player.y,
-        function (e) { return !!e.sequence && !e.dead; });
+        function (e) { return !!e.sequence && !e.dead && self._canHit(e); });
       if (nearestSeq) {
         nearestSeq.seqIndex = 0;
         nearestSeq.wrongShield = (nearestSeq.wrongShield || 0) + 1;
@@ -860,14 +929,30 @@
       }
     }
 
-    // 普通怪匹配：按距离由近到远排序，先打最近的
-    var matches = this.enemies.filter(function (e) { return e.text === ch && !e.sequence && !e.dead; });
+    // 普通怪匹配：只匹配已经进入射程的，按距离由近到远排序，先打最近的
+    var matches = this.enemies.filter(function (e) {
+      return e.text === ch && !e.sequence && self._canHit(e);
+    });
     if (!matches.length && /[a-zA-Z]/.test(ch)) {
       matches = this.enemies.filter(function (e) {
-        return !e.sequence && !e.dead && e.text.toLowerCase() === ch.toLowerCase();
+        return !e.sequence && self._canHit(e) && e.text.toLowerCase() === ch.toLowerCase();
       });
     }
     if (!matches.length) {
+      // 场上有同字符但还没落到交战线：给提示，但不判 MISS（不是玩家的错）
+      var waiting = false;
+      for (var wi = 0; wi < this.enemies.length; wi++) {
+        var we = this.enemies[wi];
+        if (we.dead || we.sequence || this._canHit(we)) continue;
+        if (we.text.toLowerCase() === ch.toLowerCase()) { waiting = true; break; }
+      }
+      if (waiting) {
+        if (this._gateHintCd <= 0) {
+          this._gateHintCd = 0.7;
+          this._float(this.player.x, this.player.y - 64, '还没进射程', '#94a3b8', 14);
+        }
+        return;
+      }
       if (this.combo > 0) {
         this.combo = 0;
         this._float(this.player.x, this.player.y - 40, 'MISS', '#f87171', 16);
@@ -989,13 +1074,15 @@
 
   // ---------- 候选字符（移动端用） ----------
   Engine.prototype._updateCandidates = function () {
+    var self = this;
     var set = {};
     var need = [];
     this.enemies.forEach(function (e) {
-      if (e.sequence && !e.dead) {
+      if (e.dead || !self._canHit(e)) return; // 未进入射程的不进候选，避免点了没反应
+      if (e.sequence) {
         // 序列怪：只提示当前要求输入的字符（最高优先级）
         if (e.seqIndex < e.sequence.length) need.push(e.sequence[e.seqIndex]);
-      } else if (e.shield <= 0 && !e.dead) {
+      } else if (e.shield <= 0) {
         set[e.text] = 1;
       }
     });
@@ -1063,6 +1150,28 @@
 
     // 星空背景
     this._drawStars(ctx);
+
+    // 交战线：敌人落到这条线以下才可以被击中（颜色比失败线柔和，属于规则提示而非警告）
+    var gateY = this.engageY;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(34,211,238,0.26)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([10, 10]);
+    ctx.beginPath();
+    ctx.moveTo(0, gateY);
+    ctx.lineTo(this.W, gateY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 标签竖排在左边缘（敌人横向只在 60~W-60 生成，永远压不到这行字）
+    ctx.fillStyle = 'rgba(34,211,238,0.5)';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    var gateLabel = '交战线';
+    for (var gli = 0; gli < gateLabel.length; gli++) {
+      ctx.fillText(gateLabel.charAt(gli), 16, gateY - 32 + gli * 14);
+    }
+    ctx.restore();
 
     // 实体
     this.bullets.forEach(function (b) { b.draw(ctx); });

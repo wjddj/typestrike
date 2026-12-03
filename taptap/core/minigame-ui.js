@@ -290,9 +290,16 @@
     var self = this;
     var W = this.canvas.width, H = this.canvas.height;
     this.buttons = [];
-    this._button('简单 · 容错5 · ×1', 20, H * 0.3, W - 40, 52, function () { self._start(self.selChapter, CFG.DIFFICULTY.easy); });
-    this._button('一般 · 容错3 · ×1.5', 20, H * 0.3 + 64, W - 40, 52, function () { self._start(self.selChapter, CFG.DIFFICULTY.normal); });
-    this._button('困难 · 容错2 · ×2.2', 20, H * 0.3 + 128, W - 40, 52, function () { self._start(self.selChapter, CFG.DIFFICULTY.hard); });
+    // 难度按钮文案由配置生成，避免数值改了文案还写旧数字
+    function diffLabel(key) {
+      var d = CFG.DIFFICULTY[key];
+      var speed = Math.round(CFG.TUNING.baseFallSpeed * d.fallSpeed);
+      var per = (d.spawnInterval / 1000).toFixed(2);
+      return d.label + ' · ' + speed + 'px/s · 每' + per + 's · 容错' + d.maxMiss + ' · ×' + d.scoreMul;
+    }
+    this._button(diffLabel('easy'), 20, H * 0.3, W - 40, 52, function () { self._start(self.selChapter, CFG.DIFFICULTY.easy); });
+    this._button(diffLabel('normal'), 20, H * 0.3 + 64, W - 40, 52, function () { self._start(self.selChapter, CFG.DIFFICULTY.normal); });
+    this._button(diffLabel('hard'), 20, H * 0.3 + 128, W - 40, 52, function () { self._start(self.selChapter, CFG.DIFFICULTY.hard); });
     this._button('取消', 20, H * 0.3 + 192, W - 40, 46, function () { self.screen = 'levels'; });
     this.screen = 'difficulty';
   };

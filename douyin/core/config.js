@@ -6,23 +6,56 @@
   'use strict';
   var TS = global.TypeStrike || (global.TypeStrike = {});
 
-  // 难度配置：掉落速度、生成间隔、容错次数、分数倍率
+  /**
+   * 数值设计（v5，2026-12-04）
+   *
+   * 一、交战线：敌人从 y=-30 生成，必须落到屏幕 22% 高度（engageRatio）之后
+   *     才能被锁定/击中。之前没有这条线，自动模式的追踪子弹一出场就把字打没了，
+   *     玩家看不到「字掉下来」的过程，也就失去了打字预判的空间。
+   *
+   * 二、生成频率不拍脑袋，按「玩家每秒按键数」反推：
+   *     每只怪要按 1~N 下（N = 字符数），所以
+   *     生成间隔 = 1000 / keyRate × 该章节平均字符数
+   *     keyRate 是「这一档难度要求玩家每秒按几下」。这样第 1 章单字和第 7 章
+   *     3 字母单词的按键压力是同一条曲线，只是认知负荷（读词、认词）在上升。
+   *
+   * 三、玩家能力假设（keyRate 只用到 55%~70%，余量留给读词、换手、失误）：
+   *     新手 1.6 键/秒 ≈ 96 字/分  → easy  0.77 键/秒（48%）
+   *     普通 3.0 键/秒 ≈ 180 字/分 → normal 1.00 键/秒（33%）
+   *     高手 5.0 键/秒 ≈ 300 字/分 → hard  1.33 键/秒（27%）
+   *     注：单字关卡里「每秒按几下」= 「每秒来几只」，所以难度实际由同屏数量 + 掉落速度共同体现。
+   *
+   * 四、同屏上限 maxOnScreen 兜底：漏打时不继续堆怪，给玩家喘口气。
+   *
+   * 五、掉落速度按「到第 1 章画布高度」标定，基础 78px/s：
+   *     从交战线(y=240) 落到失败线(y=688) 的反应时间 = 简单 5.9s / 一般 4.4s / 困难 3.4s
+   */
   var DIFFICULTY = {
     easy: {
       key: 'easy', label: '简单', labelEn: 'Easy',
-      fallSpeed: 1.0, spawnInterval: 1200, maxMiss: 5,
-      scoreMul: 1.0, shieldChance: 0, color: '#4ade80'
+      fallSpeed: 1.0, spawnInterval: 1300, maxMiss: 5,
+      scoreMul: 1.0, shieldChance: 0, color: '#4ade80',
+      keyRate: 0.77, maxOnScreen: 6
     },
     normal: {
       key: 'normal', label: '一般', labelEn: 'Normal',
-      fallSpeed: 1.5, spawnInterval: 900, maxMiss: 3,
-      scoreMul: 1.5, shieldChance: 0.1, color: '#fbbf24'
+      fallSpeed: 1.35, spawnInterval: 1000, maxMiss: 3,
+      scoreMul: 1.5, shieldChance: 0.1, color: '#fbbf24',
+      keyRate: 1.00, maxOnScreen: 7
     },
     hard: {
       key: 'hard', label: '困难', labelEn: 'Hard',
-      fallSpeed: 2.2, spawnInterval: 600, maxMiss: 2,
-      scoreMul: 2.2, shieldChance: 0.25, color: '#f87171'
+      fallSpeed: 1.65, spawnInterval: 750, maxMiss: 2,
+      scoreMul: 2.2, shieldChance: 0.25, color: '#f87171',
+      keyRate: 1.33, maxOnScreen: 8
     }
+  };
+
+  // 玩家能力档位（只作设计依据与自检，不参与运行时计算）
+  var PLAYER_PROFILE = {
+    beginner: { cps: 1.6, note: '新手，单指找键' },
+    casual:   { cps: 3.0, note: '普通，熟悉字母位' },
+    skilled:  { cps: 5.0, note: '高手，盲打' }
   };
 
   // 字符库，按章节递进
@@ -84,6 +117,8 @@
 
   TS.config = {
     DIFFICULTY: DIFFICULTY,
+    PLAYER_PROFILE: PLAYER_PROFILE,
+    BALANCE_VERSION: 'v5-2026-12-04',
     CHAR_SETS: CHAR_SETS,
     CHAPTERS: CHAPTERS,
     LEVELS_PER_CHAPTER: LEVELS_PER_CHAPTER,
@@ -99,17 +134,25 @@
       comboThreshold: 5,      // 连击火焰阈值
       bulletSpeed: 620,       // 子弹速度 px/s
       playerSpeed: 340,       // 玩家移动速度 px/s
-      baseFallSpeed: 46,      // 基础掉落速度 px/s
+      baseFallSpeed: 78,      // 基础掉落速度 px/s（配合 engageRatio 标定反应时间）
       killZoneRatio: 0.86,    // 底线位置比例
+      engageRatio: 0.30,      // 交战线：敌人落到画面该比例高度后才可被击中
+      minEngageY: 120,        // 交战线最小像素深度，防止矮屏上一落就能打
+      maxKeyCost: 3.4,        // 生成间隔随章节字符数放大的上限（防单词章节过稀）
+      spawnRetryMs: 220,      // 同屏满员时的重试间隔
       charBulletSpeed: 900,   // 字弹速度（输入模式，比普通子弹快）
-      normalHitsToKill: 4,    // 普通子弹打掉小怪的发数
-      eliteHitsToKill: 8,     // 普通子弹打掉精英的发数
+      // 自动射击的击杀成本：每秒约 5.5 发，7 发≈1.3 秒一只
+      // 简单档 1.45s 一只 → 子弹勉强跟得上，字母能落到画面中部才被打掉
+      // 一般/困难刷新更快 → 光靠子弹会漏，逼玩家动手打字符（这才是打字游戏的核心）
+      normalHitsToKill: 7,    // 普通子弹打掉小怪的发数
+      eliteHitsToKill: 14,    // 普通子弹打掉精英的发数
       inputScoreMul: 1.5,     // 输入模式击杀分数倍率
       perfectScoreMul: 3,     // 完美序列击杀倍率
       sequenceEliteEvery: 6,  // 每隔 N 只出一个序列精英
       bossEvery: 20,          // 每隔 N 只出一个 Boss
       bulletTurnRate: 6.5,    // 普通子弹最大转向速率（弧度/秒），产生曲线追踪
       fireInterval: 0.18,     // 自动开火间隔（秒）
+      idleFireRetry: 0.1,     // 没有可打目标时的开火重试间隔（秒）
       minSpawnGap: 78,        // 新怪与现有怪的最小横向间距，避免距离并列
       sameDistEps: 2          // 判定「距离相同」的容差（px）
     },

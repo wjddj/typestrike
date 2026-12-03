@@ -96,7 +96,8 @@ function testPlatform(dir, apiName, createFn) {
     app.engine.start({ difficulty: TS.config.DIFFICULTY.easy,
       charPool: TS.config.CHAR_SETS.digit, mode: 'level' });
     app.engine._spawnEnemy(); app.engine._spawnEnemy();
-    app.engine.enemies.forEach(e => e.text = '5');
+    // v5 交战线：把怪挪到线下才能被字符必杀
+    app.engine.enemies.forEach(e => { e.text = '5'; e.y = app.engine.engageY + 80; });
     app.engine.typeChar('5');
     const result = {
       platform: dir, ok: true,

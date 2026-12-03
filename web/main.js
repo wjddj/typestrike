@@ -98,5 +98,19 @@
     if (d) d.textContent = app.profile.signinDays || 0;
   };
 
+  // 难度按钮文案由配置生成，避免数值改了文案还写着旧数字
+  document.querySelectorAll('.ts-diff-btn').forEach(function (btn) {
+    var key = btn.dataset.diff;
+    var d = TS.config.DIFFICULTY[key];
+    if (!d) return;
+    var speed = Math.round(TS.config.TUNING.baseFallSpeed * d.fallSpeed);
+    var per = (d.spawnInterval / 1000).toFixed(2);
+    btn.innerHTML = '<span class="ts-diff-name">' + d.label + '</span>' +
+      '<span class="ts-diff-meta">' + speed + 'px/s · 每 ' + per + 's 一只 · 容错 ' + d.maxMiss +
+      ' · 分数 ×' + d.scoreMul + '</span>';
+    btn.title = '要求玩家每秒约 ' + d.keyRate + ' 键，同屏最多 ' + d.maxOnScreen + ' 只，单字关卡的反应时间约 ' +
+      ((TS.config.TUNING.killZoneRatio - TS.config.TUNING.engageRatio) * 800 / speed).toFixed(1) + ' 秒';
+  });
+
   app.showScreen('menu');
 })();

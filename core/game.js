@@ -230,7 +230,14 @@
 
   GameApp.prototype._onCombo = function () { /* HUD 已在 tick 处理 */ };
   GameApp.prototype._onScore = function () { /* 音效在引擎处理 */ };
-  GameApp.prototype._onMiss = function () { /* HUD 已在 tick 处理 */ };
+  GameApp.prototype._onMiss = function () {
+    /* HUD 已在 tick 处理 */
+    // 第一次漏怪且还在自动射击：顺手教一次「输入发射」，只提示一次
+    if (this.fireMode === 'auto' && !this._taughtInput) {
+      this._taughtInput = true;
+      this._toast('漏掉了！切「输入发射」敲掉落的字符可秒杀');
+    }
+  };
 
   GameApp.prototype._renderCandidates = function (candidates) {
     var box = this.root.querySelector('#ts-candidates');

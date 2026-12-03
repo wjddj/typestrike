@@ -63,6 +63,11 @@ try {
     e.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: TS.config.CHAR_SETS.digit, mode: 'level' });
     return e;
   }
+  // v5：敌人必须落到交战线之下才能被击中，测试里把怪手动放到线下
+  function dropIn(engine, y) {
+    engine.enemies.forEach(en => { en.y = (y === undefined ? engine.engageY + 80 : y); });
+    return engine.enemies[engine.enemies.length - 1];
+  }
 
   console.log('== 发射模式 ==');
   let e = newEngine();
@@ -73,6 +78,14 @@ try {
 
   console.log('== 自动模式射击 ==');
   e = newEngine();
+  e.enemies = [];
+  e._spawnEnemy();
+  const fresh = e.enemies[0];
+  e._shootTimer = 0;
+  e._update(0.2);
+  eq('怪还在交战线之上时不空放子弹', e.bullets.length, 0);
+  fresh.y = e.engageY + 40;
+  e._shootTimer = 0;
   e._update(0.2);
   ok('自动模式产生子弹', e.bullets.length > 0);
   e.setFireMode('input');
@@ -83,10 +96,9 @@ try {
   console.log('== 输入发射：字弹 + 秒杀 ==');
   e = newEngine();
   e.setFireMode('input');
-  e.enemies.push(new (Object.getPrototypeOf(e.enemies[0] || {}).constructor || function(){})());
-  // 用引擎自己的生成器造怪
   e.enemies = [];
   e._spawnEnemy();
+  dropIn(e);
   e.enemies.forEach(en => en.text = '7');
   const beforeKills = e.kills;
   e.typeChar('7');
@@ -100,6 +112,7 @@ try {
   e.pronunciation.lastSpoken = '';
   e.enemies = [];
   e._spawnEnemy();
+  dropIn(e);
   e.enemies.forEach(en => { en.text = '3'; en.sequence = null; });
   e.typeChar('3');
   ok('命中触发读音', spoken.includes('3'));
@@ -111,6 +124,7 @@ try {
   const seqEnemy = e.enemies[e.enemies.length - 1];
   eq('生成序列精英', seqEnemy.kind, 'elite');
   ok('序列存在', seqEnemy.sequence && seqEnemy.sequence.length >= 2);
+  dropIn(e);
   let perfectFired = false;
   e.listeners = { perfect: () => { perfectFired = true; } };
   // 按顺序输入完整序列
@@ -125,7 +139,7 @@ try {
   e = newEngine();
   e.spawnCount = 5;
   e._spawnEnemy();
-  const se2 = e.enemies[e.enemies.length - 1];
+  const se2 = dropIn(e);
   const wrongCh = se2.sequence[0] === 'Z' ? 'A' : 'Z';
   // 输入一个不是当前要求的字符（且场上无普通怪匹配）
   e.typeChar(se2.sequence[1] || wrongCh); // 输第二个 = 错序
@@ -145,6 +159,7 @@ try {
   e = newEngine();
   e.enemies = [];
   e._spawnEnemy();
+  dropIn(e);
   e.enemies.forEach(en => { en.text = '9'; en.sequence = null; });
   e.typeChar('9');
   const autoScore = e.score;
@@ -152,6 +167,7 @@ try {
   e2.setFireMode('input');
   e2.enemies = [];
   e2._spawnEnemy();
+  dropIn(e2);
   e2.enemies.forEach(en => { en.text = '9'; en.sequence = null; });
   e2.typeChar('9');
   ok('输入模式分数更高', e2.score >= autoScore);
@@ -168,9 +184,9 @@ try {
   ok('点空白处无命中', h.hitTestAt(10, 10) === null);
   // 序列怪：命中后返回序列当前要求的字符
   h.enemies = [];
-  h.enemies.push({ text: 'ABC', x: 120, y: 200, scale: 1, knock: 0, dead: false,
+  h.enemies.push({ text: 'ABC', x: 120, y: 320, scale: 1, knock: 0, dead: false,
     shield: 0, flash: 0, phase: 0, hp: 1, sequence: ['A','B','C'], seqIndex: 1 });
-  const seqHit = h.hitTestAt(120, 200);
+  const seqHit = h.hitTestAt(120, 320);
   ok('点中序列怪返回该怪', !!seqHit && !!seqHit.sequence);
   if (seqHit) eq('序列怪当前要求是第2个字符B', seqHit.sequence[seqHit.seqIndex], 'B');
   // 点怪真正发射：命中普通怪后它被秒杀
@@ -228,13 +244,81 @@ try {
   console.log('== 输错只惩罚最近序列怪 ==');
   let s1 = newEngine();
   s1.enemies = [
-    mkEnemy('7', s1.player.x - 220, 80, { sequence: ['7', '1'], seqIndex: 1, wrongShield: 0 }),
+    mkEnemy('7', s1.player.x - 220, 300, { sequence: ['7', '1'], seqIndex: 1, wrongShield: 0 }),
     mkEnemy('8', s1.player.x + 20, s1.player.y - 70, { sequence: ['8', '2'], seqIndex: 1, wrongShield: 0 })
   ];
   s1.typeChar('Z');
   const far = s1.enemies[0], nearSeq = s1.enemies[1];
   ok('最近序列怪被重置', nearSeq.seqIndex === 0 && nearSeq.wrongShield === 1);
   ok('较远序列怪不受牵连', far.seqIndex === 1 && far.wrongShield === 0);
+
+  // ---------- v5：交战线与生成节奏 ----------
+  console.log('== 交战线：没落下来打不掉 ==');
+  let g = newEngine();
+  g.setFireMode('input');
+  g.enemies = [];
+  g._spawnEnemy();
+  const unborn = g.enemies[0];
+  unborn.text = '4';
+  unborn.sequence = null;
+  const killsBefore = g.kills;
+  g.combo = 4;
+  g.typeChar('4');
+  eq('空中的字不会被输入秒杀', g.kills, killsBefore);
+  eq('未进射程不判 MISS（连击保留）', g.combo, 4);
+  ok('未进射程不响应点击', g.hitTestAt(unborn.x, unborn.y) === null);
+  eq('交战线按设计比例落地', Math.round(g.engageY),
+    Math.round(g.H * TS.config.TUNING.engageRatio));
+
+  unborn.y = g.engageY - 1;
+  g.typeChar('4');
+  eq('差 1px 仍不可打', g.kills, killsBefore);
+  unborn.y = g.engageY;
+  g.typeChar('4');
+  ok('越过交战线即可秒杀', g.kills > killsBefore);
+
+  console.log('== 交战线：自动子弹不隔空咬人 ==');
+  let g2 = newEngine();
+  g2.enemies = [];
+  g2._spawnEnemy();
+  const airborne = g2.enemies[0];
+  airborne.y = -20;
+  g2._shootTimer = 0;
+  for (let i = 0; i < 20; i++) g2._update(0.04);
+  eq('空中目标不吸引子弹', g2.bullets.length, 0);
+  ok('空中目标不掉血', !airborne.dead && airborne.bulletHits === 0);
+
+  console.log('== 生成节奏与同屏上限 ==');
+  let g3 = newEngine();
+  const easyCfg = TS.config.DIFFICULTY.easy;
+  ok('简单难度按键频率已设计（0.6~0.9/秒）', easyCfg.keyRate >= 0.6 && easyCfg.keyRate <= 0.9);
+  ok('单字章节生成间隔 = 配置值', Math.abs(g3.spawnInterval - easyCfg.spawnInterval) < 1);
+  const wordsEngine = newEngine();
+  wordsEngine.start({ difficulty: easyCfg, charPool: TS.config.CHAR_SETS.words, mode: 'level' });
+  ok('两字词章节间隔翻倍', Math.abs(wordsEngine.spawnInterval - easyCfg.spawnInterval * 2) < 1);
+  ok('单词章节间隔不超过 3.4 倍', wordsEngine.spawnInterval <= easyCfg.spawnInterval * 3.4 + 1);
+
+  let cap = newEngine();
+  cap.enemies = [];
+  for (let i = 0; i < 30; i++) cap.enemies.push(mkEnemy('1', 60 + i * 12, 300));
+  cap.spawnTimer = 0;
+  cap._update(0.016);
+  eq('同屏满员时不再生成', cap.enemies.length, 30);
+  ok('满员时用短重试间隔', cap.spawnTimer > 0 && cap.spawnTimer <= TS.config.TUNING.spawnRetryMs);
+
+  console.log('== 反应时间落在设计区间 ==');
+  ['easy', 'normal', 'hard'].forEach(k => {
+    const d = TS.config.DIFFICULTY[k];
+    const speed = TS.config.TUNING.baseFallSpeed * d.fallSpeed;
+    const gate = 800 * TS.config.TUNING.engageRatio;
+    const kill = 800 * TS.config.TUNING.killZoneRatio;
+    const react = (kill - gate) / speed;
+    ok(k + ' 从交战线到失败线约 3.2~7s（实测 ' + react.toFixed(1) + 's）', react >= 3.2 && react <= 7);
+    // 同屏数量 ≈ 存活时间 / 生成间隔，不应超过上限太多
+    const lifetime = (kill + 30) / speed;
+    const onScreen = lifetime / (d.spawnInterval / 1000);
+    ok(k + ' 预期同屏 ' + onScreen.toFixed(1) + ' 只，不超过上限 ' + d.maxOnScreen, onScreen <= d.maxOnScreen + 1.5);
+  });
 
   console.log('== 难度传字符串也不产生 NaN ==');
   let s2 = newEngine();
