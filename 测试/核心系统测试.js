@@ -60,13 +60,13 @@ try {
   console.log('== 经济：体力 ==');
   let p = {};
   Eco.ensure(p);
-  eq('初始体力', p.stamina, 20);
+  eq('初始体力', p.stamina, D.STAMINA.baseMax);
   // 模拟 15 分钟前
   p.stamina = 0; p.staminaTs = Date.now() - 15 * 60 * 1000;
   const rec = Eco.recover(p);
   eq('15分钟回3体力', rec.gain, 3);
   eq('恢复后体力', p.stamina, 3);
-  ok('体力不超上限', (() => { p.stamina = 19; Eco.addStamina(p, 10); return p.stamina === 20; })());
+  ok('体力不超上限', (() => { p.stamina = Eco.staminaMax(p) - 1; Eco.addStamina(p, 10); return p.stamina === Eco.staminaMax(p); })());
   eq('广告次数上限', D.AD_DAILY.stamina, 5);
   // 看广告受每天 5 次限制（体力满时也会因 stamina_full 拒绝，这里每次先把体力清掉模拟消耗）
   p = {}; Eco.ensure(p);
@@ -93,6 +93,39 @@ try {
   const r2 = Eco.spin(p, 10, rngConst(0.999)); // 全落到最后一类 stamina
   ok('10连保底有蓝品以上', r2.results.some(r =>
     (r.kind === 'equipment' && r.quality >= 2) || (r.kind === 'egg' && r.tier !== 'common')));
+
+  console.log('== 扫荡（每天3次/广告+1/上限5） ==');
+  p = {}; Eco.ensure(p); p.stars = { '1-0': 3 }; p.coins = 0;
+  eq('扫荡上限初始 3', Eco.sweepLimit(p), 3);
+  eq('扫荡剩余初始 3', Eco.sweepLeft(p), 3);
+  ok('未通关不可扫荡', !Eco.sweepEligible(p, 1, 1));
+  ok('已通关可扫荡', Eco.sweepEligible(p, 1, 0));
+  const sw = Eco.doSweep(p, 1, 0, 'easy');
+  ok('扫荡成功', sw.ok);
+  ok('扫荡给金币', sw.coins > 0);
+  ok('扫荡给经验', sw.exp > 0);
+  eq('扫荡扣体力', p.stamina, D.STAMINA.baseMax - D.STAMINA.cost.sweep);
+  Eco.doSweep(p, 1, 0, 'easy'); Eco.doSweep(p, 1, 0, 'easy');
+  eq('3次后剩余0', Eco.sweepLeft(p), 0);
+  eq('第4次被拒', Eco.doSweep(p, 1, 0, 'easy').reason, 'sweep_limit');
+  // 看广告 +1
+  ok('看广告加扫荡机会', Eco.watchSweep(p).ok);
+  eq('广告后剩余1', Eco.sweepLeft(p), 1);
+  ok('第4次可扫荡', Eco.doSweep(p, 1, 0, 'easy').ok);
+  // 再看 2 次广告到上限 5
+  Eco.watchSweep(p); Eco.watchSweep(p);
+  eq('扫荡上限封顶5', Eco.sweepLimit(p), 5);
+  eq('第3次广告被拒', Eco.watchSweep(p).reason, 'ad_limit');
+
+  console.log('== 抽奖机会（看广告+1/每天最多5） ==');
+  p = {}; Eco.ensure(p);
+  eq('每日基础1张券', Eco.spinTickets(p), 1);
+  ok('用掉基础券', Eco.useSpinTicket(p).ok);
+  eq('用后0张', Eco.spinTickets(p), 0);
+  eq('无券拒绝', Eco.useSpinTicket(p).reason, 'no_ticket');
+  for (let i = 0; i < 5; i++) ok('看广告+1券#' + i, Eco.watchSpinChance(p).ok);
+  eq('5次广告共5券', Eco.spinTickets(p), 5);
+  eq('第6次广告被拒', Eco.watchSpinChance(p).reason, 'ad_limit');
 
   console.log('== 宠物：孵化 ==');
   p = {}; Pet.ensure(p);
@@ -161,6 +194,19 @@ try {
   pro.lastSpoken = '';
   ok('英文朗读', pro.speak('A'));
   eq('英文语种', sandbox.speechSynthesis._last.lang, 'en-US');
+
+  console.log('== 双语朗读（先中文后英文） ==');
+  var langs = [];
+  var pro2 = new TS.Pronunciation();
+  pro2.setCustom(function (text, lang) { langs.push(lang); });
+  pro2.speakBilingual('432');
+  eq('数字串双语顺序', langs.join(','), 'zh-CN,en-US');
+  langs = []; pro2.lastSpoken = '';
+  pro2.speakBilingual('天');
+  eq('中文只读一遍', langs.join(','), 'zh-CN');
+  langs = []; pro2.lastSpoken = '';
+  pro2.speakBilingual('cat');
+  eq('英文单词双语顺序', langs.join(','), 'zh-CN,en-US');
 
 } catch (e) {
   fail++;

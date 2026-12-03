@@ -13,11 +13,29 @@
   var app = new TS.GameApp({ platform: platform, root: root, canvas: canvas });
   window.typeStrikeApp = app; // 便于调试
 
+  // 菜单分页（闯关/养成/福利）
+  root.querySelectorAll('.ts-tab').forEach(function (tab) {
+    tab.onclick = function () {
+      root.querySelectorAll('.ts-tab').forEach(function (t) { t.classList.remove('active'); });
+      root.querySelectorAll('.ts-tab-panel').forEach(function (pn) { pn.classList.remove('active'); });
+      tab.classList.add('active');
+      var panel = root.querySelector('.ts-tab-panel[data-panel="' + tab.dataset.tab + '"]');
+      if (panel) panel.classList.add('active');
+    };
+  });
+
   // 菜单按钮
   document.getElementById('ts-play').onclick = function () { app.showScreen('levels'); };
   document.getElementById('ts-daily-btn').onclick = function () { app.showScreen('daily'); };
   document.getElementById('ts-endless-btn').onclick = function () { app.startEndless(); };
   document.getElementById('ts-tasks-btn').onclick = function () { app.showScreen('tasks'); };
+  document.getElementById('ts-claim-all').onclick = function () {
+    var claimable = app._claimableTasks();
+    if (!claimable.length) return;
+    // 逐个领取（看广告翻倍由玩家单独领取时选择，一键领取按基础奖励）
+    claimable.slice().forEach(function (d) { app._claimTask(d.key, false); });
+    app._toast('已一键领取 ' + claimable.length + ' 项任务奖励');
+  };
   document.getElementById('ts-signin').onclick = function () { app.doSignin(); };
   document.getElementById('ts-pets-btn').onclick = function () { app.showScreen('pets'); };
   document.getElementById('ts-spin-btn').onclick = function () { app.showScreen('spin'); };

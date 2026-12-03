@@ -161,6 +161,18 @@
       var rows = Math.ceil(this.chars.length / cols);
       var startX = x - (cols * cell) / 2 + cell / 2;
       var startY = y - (rows * cell) / 2 + cell / 2;
+      // 连续输入内容：整体外框把序列字符框在一起（用户要求）
+      var half = cell * 0.42;
+      var fx = startX - half - 8, fy = startY - half - 8;
+      var fw = cols * cell + 16 - cell * 0.16;
+      var fh = rows * cell + 16 - cell * 0.16;
+      ctx.strokeStyle = flash ? '#fff' : (this.kind === 'boss' ? '#ff5a5a' : '#fde047');
+      ctx.lineWidth = 2;
+      ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 12;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(fx, fy, fw, fh, 8);
+      else ctx.rect(fx, fy, fw, fh);
+      ctx.stroke(); ctx.shadowBlur = 0;
       // Boss 外层光环
       if (this.kind === 'boss') {
         ctx.strokeStyle = flash ? '#fff' : 'rgba(255,90,90,0.55)';
@@ -574,7 +586,7 @@
             self._float(target.x, target.y - 20, '破盾', '#f87171', 15);
           } else {
             self._killEnemy(target, true);
-            self.pronunciation.speak(cb.text);
+            // 读音已在 typeChar 触发（双语），此处不重复
             self._afterKill(1, false, cb.text);
           }
           continue;
@@ -730,7 +742,7 @@
       se.seqIndex++;
       se.flash = 0.1;
       se.knock = 6;
-      this.pronunciation.speak(ch);
+      // 序列怪不在推进时读单字符，等完成时整体朗读（见 _perfectKill）
       this.lightnings.push(new Lightning(this.player.x, this.player.y - 20, se.x, se.y));
       if (this.fireMode === 'input') this.charBullets.push(new CharBullet(ch, this.player.x, this.player.y - 18, se));
       this.audio.hit();
@@ -778,8 +790,8 @@
 
     var killed = 0;
     matches.forEach(function (e) {
-      // 读音：命中即朗读（输入模式为主，自动模式也生效）
-      self.pronunciation.speak(ch);
+      // 读音：命中即双语朗读（先中文后英文），鼠标点怪/键盘/候选按钮都走这里
+      self.pronunciation.speakBilingual(ch);
       if (self.fireMode === 'input') {
         self.charBullets.push(new CharBullet(ch, self.player.x, self.player.y - 18, e));
       }
@@ -814,6 +826,10 @@
       this.lightnings.push(new Lightning(this.player.x, this.player.y - 20, tx, ty));
     }
     this._float(e.x, e.y - 40, '完美击杀!', '#fde047', 24);
+    // 序列怪：整体朗读连续内容（如 "432"），先中文后英文，不逐字符读
+    if (e.sequence && e.sequence.length) {
+      this.pronunciation.speakBilingual(e.sequence.join(''));
+    }
     this._emit('perfect', { kind: e.kind, chars: e.sequence });
   };
 

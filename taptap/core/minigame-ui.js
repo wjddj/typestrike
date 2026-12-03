@@ -33,6 +33,10 @@
     this.selChapter = 1;
     this.buttons = [];
     this.lastResult = null;
+    // v3：转盘动画状态（角度缓动逼近目标）
+    this.wheelAngle = 0;
+    this.wheelTarget = 0;
+    this.wheelSpinUntil = 0;
     this._bindEngine();
     this._bindTouch();
     this._loop = this._loop.bind(this);
@@ -159,6 +163,11 @@
     } else {
       ctx.fillStyle = '#0a0e27';
       ctx.fillRect(0, 0, W, H);
+      // 转盘缓动：目标角度逐步逼近，制造旋转动画
+      if (this.screen === 'spin' && this.wheelAngle < this.wheelTarget) {
+        this.wheelAngle += Math.max(2, (this.wheelTarget - this.wheelAngle) * 0.045);
+        if (this.wheelTarget - this.wheelAngle < 1) this.wheelAngle = this.wheelTarget;
+      }
       if (this.screen === 'menu') this._drawMenu(ctx, W, H);
       else if (this.screen === 'levels') this._drawLevels(ctx, W, H);
       else if (this.screen === 'daily') this._drawDaily(ctx, W, H);
@@ -238,8 +247,24 @@
     ctx.fillText('选择章节', W / 2, 60);
     this._button('‹ 返回', 16, 20, 80, 40, function () { self.screen = 'menu'; });
     this._drawButton(ctx, this.buttons[0]);
+    // 扫荡条（用户要求：已通关关卡一键扫荡）
+    var swLeft = TS.Economy ? TS.Economy.sweepLeft(this.profile) : 0;
+    var swLimit = TS.Economy ? TS.Economy.sweepLimit(this.profile) : 3;
+    var bwx = Math.min(W - 50, 360), bxx = (W - bwx) / 2;
+    this._button('扫荡 ' + swLeft + '/' + swLimit + ' 次（扫最高通关关）', bxx, 70, bwx * 0.6 - 4, 30, function () {
+      // 找第一个有通关记录的章节
+      for (var c = 1; c <= CFG.CHAPTERS.length; c++) {
+        for (var l = 0; l < CFG.LEVELS_PER_CHAPTER; l++) {
+          if ((self.profile.stars || {})[c + '-' + l]) { self._sweepChapter(c); return; }
+        }
+      }
+      self._toast('还没有通关关卡可扫荡');
+    }, 'gold');
+    this._button('广告+1', bxx + bwx * 0.6 + 4, 70, bwx * 0.4 - 4, 30, function () { self._watchSweepAd(); });
+    ctx.fillStyle = '#fbbf24'; ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('选章节开始游戏 · 已通关可扫荡拿奖励', W / 2, 112);
     var bw = Math.min(W - 50, 360), bx = (W - bw) / 2;
-    var y = 100, gap = 12, bh = 58;
+    var y = 132, gap = 12, bh = 58;
     CFG.CHAPTERS.forEach(function (ch, i) {
       var unlocked = self._chapterUnlocked(ch.id);
       self._button('第' + ch.id + '章 ' + ch.name + (unlocked ? '' : ' · 未解锁'),
@@ -311,6 +336,37 @@
     this.fireMode = this.fireMode === 'auto' ? 'input' : 'auto';
     this.engine.setFireMode(this.fireMode);
     this._toast(this.fireMode === 'input' ? '输入发射：命中秒杀×1.5' : '自动射击');
+  };
+
+  // 扫荡本章已通关的关卡（用户要求：每天3次/广告+1/上限5）
+  MiniApp.prototype._sweepChapter = function (chapterId) {
+    var self = this, p = this.profile;
+    var done = [];
+    for (var i = 0; i < CFG.LEVELS_PER_CHAPTER; i++) {
+      if ((p.stars || {})[chapterId + '-' + i]) done.push(i);
+    }
+    if (!done.length) { this._toast('本章还没有通关关卡'); return; }
+    var idx = done[done.length - 1]; // 扫荡最高关
+    var r = TS.Economy.doSweep(p, chapterId, idx, 'normal');
+    if (!r.ok) {
+      this._toast(r.reason === 'sweep_limit' ? '今日扫荡次数已用完'
+        : (r.reason === 'no_stamina' ? '体力不足' : '无法扫荡'));
+      return;
+    }
+    TS.Growth.gainExp(p, r.exp);
+    this.storage.saveProfile(p);
+    this._toast('扫荡完成：+' + r.coins + '金币 +' + r.exp + '经验（剩 ' + r.left + ' 次）');
+  };
+
+  // 看广告增加扫荡机会
+  MiniApp.prototype._watchSweepAd = function () {
+    var self = this, p = this.profile;
+    this.platform.showRewarded(TS.Platform.adId('sweep', this.platform.name), '增加扫荡机会').then(function (ok) {
+      if (!ok) return;
+      var r = TS.Economy.watchSweep(p);
+      self.storage.saveProfile(p);
+      self._toast(r.ok ? ('扫荡机会 +1（剩 ' + r.left + ' 次）') : '今日扫荡广告次数已用完');
+    });
   };
 
   MiniApp.prototype._chapterUnlocked = function (id) {
@@ -469,36 +525,107 @@
     this.buttons.forEach(function (b) { self._drawButton(ctx, b); });
   };
 
+  var SPIN_SECTORS = [
+    { kind: 'equipment', label: '装备', color: '#60a5fa' },
+    { kind: 'coins', label: '金币', color: '#fbbf24' },
+    { kind: 'egg', label: '宠物蛋', color: '#4ade80' },
+    { kind: 'equipment', label: '装备', color: '#818cf8' },
+    { kind: 'doubleCard', label: '翻倍卡', color: '#e879f9' },
+    { kind: 'coins', label: '金币', color: '#fcd34d' },
+    { kind: 'equipment', label: '装备', color: '#38bdf8' },
+    { kind: 'stamina', label: '体力', color: '#f87171' }
+  ];
+
+  MiniApp.prototype._drawWheel = function (ctx, cx, cy, radius) {
+    var ang = (this.wheelAngle || 0) * Math.PI / 180;
+    var n = SPIN_SECTORS.length;
+    var seg = Math.PI * 2 / n;
+    for (var i = 0; i < n; i++) {
+      var a0 = ang + i * seg, a1 = a0 + seg;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, a0, a1);
+      ctx.closePath();
+      ctx.fillStyle = SPIN_SECTORS[i].color;
+      ctx.fill();
+      ctx.strokeStyle = '#0a0e27'; ctx.lineWidth = 2; ctx.stroke();
+      // 标签
+      var mid = a0 + seg / 2;
+      ctx.save();
+      ctx.translate(cx + Math.cos(mid) * radius * 0.62, cy + Math.sin(mid) * radius * 0.62);
+      ctx.rotate(mid + Math.PI / 2);
+      ctx.fillStyle = '#0a0e27'; ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(SPIN_SECTORS[i].label, 0, 0);
+      ctx.restore();
+    }
+    // 中心 GO
+    ctx.beginPath(); ctx.arc(cx, cy, radius * 0.22, 0, Math.PI * 2);
+    ctx.fillStyle = '#0a0e27'; ctx.fill();
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = '#fbbf24'; ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('GO', cx, cy);
+  };
+
   MiniApp.prototype._drawSpin = function (ctx, W, H) {
     var self = this, p = this.profile;
     ctx.textAlign = 'center'; ctx.fillStyle = '#fbbf24'; ctx.font = 'bold 24px system-ui, sans-serif';
-    ctx.fillText('幸运转盘', W / 2, 50);
-    ctx.fillStyle = '#94a3b8'; ctx.font = '13px system-ui, sans-serif';
-    ctx.fillText('金币 ' + p.coins + ' · 单抽100 · 十连900', W / 2, 80);
-    ctx.fillText('装备·宠物蛋·翻倍卡·金币·体力', W / 2, 104);
-    var bw = Math.min(W - 60, 340), bx = (W - bw) / 2, y = H * 0.28;
-    this._button('单抽 · 100金币', bx, y, bw, 50, function () { self._doSpin(1); }, 'primary');
-    this._button('十连抽 · 900金币（保底蓝品）', bx, y + 62, bw, 50, function () { self._doSpin(10); }, 'gold');
-    this._button('看广告 · 免费单抽', bx, y + 124, bw, 46, function () {
-      self.platform.showRewarded(TS.Platform.adId('spin', self.platform.name), '免费单抽').then(function (ok) {
+    ctx.fillText('幸运转盘', W / 2, 46);
+    ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
+    var tickets = TS.Economy ? TS.Economy.spinTickets(p) : 0;
+    ctx.fillText('金币 ' + p.coins + ' · 抽奖券 ' + tickets + ' 张（券优先免费抽）', W / 2, 72);
+    // 可视转盘
+    var radius = Math.min(W * 0.32, 110);
+    var cx = W / 2, cy = 72 + radius + 16;
+    this._drawWheel(ctx, cx, cy, radius);
+    // 指针（正上方）
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - radius - 14);
+    ctx.lineTo(cx - 9, cy - radius + 4);
+    ctx.lineTo(cx + 9, cy - radius + 4);
+    ctx.closePath();
+    ctx.fillStyle = '#fbbf24'; ctx.fill();
+    // 中奖弹跳文字
+    if (this._prizePopUntil && Date.now() < this._prizePopUntil) {
+      var t = (this._prizePopUntil - Date.now()) / 900;
+      var scale = 1 + Math.sin(t * Math.PI) * 0.4;
+      ctx.save();
+      ctx.translate(cx, cy + radius + 26);
+      ctx.scale(scale, scale);
+      ctx.fillStyle = '#4ade80'; ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.fillText('★ ' + this._lastSpinText + ' ★', 0, 0);
+      ctx.restore();
+    } else if (this._lastSpinText) {
+      ctx.fillStyle = '#4ade80'; ctx.font = '12px system-ui, sans-serif';
+      ctx.fillText(this._lastSpinText, cx, cy + radius + 26);
+    }
+    // 按钮
+    var bw = Math.min(W - 60, 340), bx = (W - bw) / 2;
+    var y = cy + radius + 44;
+    this._button('单抽 · 100金币 / 1券', bx, y, bw, 46, function () { self._doSpin(1); }, 'primary');
+    this._button('十连抽 · 900金币（保底蓝品）', bx, y + 54, bw, 46, function () { self._doSpin(10); }, 'gold');
+    this._button('看广告 +1 抽奖券（每天最多5次）', bx, y + 108, bw, 42, function () {
+      self.platform.showRewarded(TS.Platform.adId('spin', self.platform.name), '增加抽奖机会').then(function (ok) {
         if (!ok) return;
-        if (!TS.Economy.adAvailable(p, 'spin')) { self._toast('今日免费抽已用完'); return; }
-        TS.Economy.adMark(p, 'spin');
-        p.coins += 100; self._doSpin(1);
+        var r = TS.Economy.watchSpinChance(p);
+        if (!r.ok) { self._toast('今日抽奖广告次数已用完'); return; }
+        self.storage.saveProfile(p);
+        self._toast('抽奖券 +1（现有 ' + r.tickets + ' 张）');
       });
     });
-    if (this._lastSpinText) {
-      ctx.fillStyle = '#4ade80'; ctx.font = '12px system-ui, sans-serif';
-      ctx.fillText(this._lastSpinText, W / 2, y + 200);
-    }
     this._button('‹ 返回', 16, 20, 80, 40, function () { self.screen = 'menu'; });
     this.buttons.forEach(function (b) { self._drawButton(ctx, b); });
   };
 
   MiniApp.prototype._doSpin = function (n) {
     var self = this, p = this.profile;
+    // 有券时单抽优先用券
+    var useTicket = (n === 1 && TS.Economy && TS.Economy.spinTickets(p) > 0);
+    if (!useTicket && p.coins < (n === 10 ? 900 : 100)) { this._toast('金币不足'); return; }
+    if (useTicket) TS.Economy.useSpinTicket(p);
     var r = TS.Economy.spin(p, n);
-    if (!r.ok) { this._toast('金币不足'); return; }
+    if (!r.ok) { if (useTicket) p.dailyCounter.spinTickets++; this._toast('金币不足'); return; }
     var names = r.results.map(function (x) {
       if (x.kind === 'equipment') return TS.data.QUALITY[x.quality].name + TS.data.EQUIPMENT.partName[x.part];
       if (x.kind === 'egg') return TS.data.EGGS[x.tier].name;
@@ -507,6 +634,17 @@
       return '体力+' + x.amount;
     });
     this._lastSpinText = names.slice(0, 4).join(' / ') + (names.length > 4 ? '…' : '');
+    // 转盘旋转到首个中奖扇区
+    var first = r.results[0], targetIdx = 0;
+    for (var i = 0; i < SPIN_SECTORS.length; i++) {
+      if (SPIN_SECTORS[i].kind === first.kind) { targetIdx = i; break; }
+    }
+    var segDeg = 360 / SPIN_SECTORS.length;
+    var center = targetIdx * segDeg + segDeg / 2;
+    // 指针在正上方：-90°方向。扇区中心初始在 center°-90°，需转正到上方
+    var delta = (360 - (center - 90)) % 360;
+    this.wheelTarget = this.wheelAngle + (5 + Math.floor(Math.random() * 2)) * 360 + delta;
+    this._prizePopUntil = Date.now() + 2500; // 转完弹跳（粗估）
     this.storage.saveProfile(p);
     this._toast('抽奖完成！');
   };

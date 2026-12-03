@@ -23,16 +23,99 @@
     p.adCounts = p.adCounts || {};
     p.spinPity = p.spinPity || 0;
     p.signinDay = p.signinDay || 0;
+    p.dailyCounter = p.dailyCounter || {};
+    // 每日刷新：广告次数、扫荡次数、抽奖券
     if (p.adCounts._date !== todaySeed()) {
       p.adCounts = { _date: todaySeed() };
+    }
+    if (p.dailyCounter._date !== todaySeed()) {
+      // 每天基础 1 张免费抽奖券（保留原有免费单抽体验）
+      p.dailyCounter = { _date: todaySeed(), sweepUsed: 0, spinTickets: 1 };
+    }
+    if (typeof p.dailyCounter.sweepUsed !== 'number') p.dailyCounter.sweepUsed = 0;
+    if (typeof p.dailyCounter.spinTickets !== 'number') p.dailyCounter.spinTickets = 1;
+    // 老存档体力上限 20 → 50 的一次性补偿：补满，避免开屏显示 20/50
+    if (!p.staminaMigrated) {
+      p.stamina = staminaMax(p);
+      p.staminaTs = now();
+      p.staminaMigrated = true;
     }
     return p;
   }
 
-  // 体力上限：每 10 级 +1，封顶 30
+  // 体力上限：每 10 级 +1，封顶 60
   function staminaMax(p) {
     var lv = (p.playerStats && p.playerStats.level) || 1;
-    return Math.min(30, D.STAMINA.baseMax + Math.floor(lv / 10));
+    return Math.min(D.STAMINA.hardCap, D.STAMINA.baseMax + Math.floor(lv / 10));
+  }
+
+  // ---------- 扫荡（用户要求：已通关关卡一键扫荡，每天基础 3 次，广告 +1，最多 5 次） ----------
+  function sweepLimit(p) {
+    ensure(p);
+    var adBonus = (p.adCounts.sweep || 0) * D.SWEEP.adPerChance;
+    return Math.min(D.SWEEP.dailyBase + D.SWEEP.adDailyMax, D.SWEEP.dailyBase + adBonus);
+  }
+  function sweepLeft(p) {
+    ensure(p);
+    return Math.max(0, sweepLimit(p) - (p.dailyCounter.sweepUsed || 0));
+  }
+  function sweepEligible(p, chapterId, levelIndex) {
+    ensure(p);
+    var key = chapterId + '-' + levelIndex;
+    return !!((p.stars || {})[key]); // 通关过（有星）才能扫荡
+  }
+  function sweepReward(difficulty, stars) {
+    difficulty = difficulty || 'easy';
+    var coinBase = { easy: 30, normal: 60, hard: 120 }[difficulty] || 30;
+    var expBase = (D.GROWTH.expReward[difficulty] || 20);
+    var s = D.SWEEP.rewardScale;
+    // 星级加成：每星 +10%
+    var starMul = 1 + Math.max(0, Math.min(3, stars || 1)) * 0.1;
+    return {
+      coins: Math.round(coinBase * s * starMul),
+      exp: Math.round(expBase * s * starMul)
+    };
+  }
+  // 执行一次扫荡：检查次数与体力，扣体力发奖励
+  function doSweep(p, chapterId, levelIndex, difficulty) {
+    ensure(p);
+    if (!sweepEligible(p, chapterId, levelIndex)) return { ok: false, reason: 'not_cleared' };
+    if (sweepLeft(p) <= 0) return { ok: false, reason: 'sweep_limit' };
+    var cost = D.STAMINA.cost.sweep;
+    var paid = consume(p, cost);
+    if (!paid.ok) return { ok: false, reason: 'no_stamina' };
+    p.dailyCounter.sweepUsed++;
+    var stars = (p.stars || {})[chapterId + '-' + levelIndex] || 1;
+    var reward = sweepReward(difficulty, stars);
+    addCoins(p, reward.coins);
+    return { ok: true, cost: cost, coins: reward.coins, exp: reward.exp,
+             left: sweepLeft(p), stamina: p.stamina };
+  }
+  // 看广告增加扫荡机会（每天最多 2 次）
+  function watchSweep(p) {
+    ensure(p);
+    if (!adAvailable(p, 'sweep')) return { ok: false, reason: 'ad_limit' };
+    adMark(p, 'sweep');
+    return { ok: true, left: sweepLeft(p) };
+  }
+
+  // ---------- 抽奖机会（用户要求：看广告 +1 次，每天最多 5 次） ----------
+  function spinTickets(p) {
+    ensure(p);
+    return p.dailyCounter.spinTickets || 0;
+  }
+  function watchSpinChance(p) {
+    ensure(p);
+    if (!adAvailable(p, 'spin')) return { ok: false, reason: 'ad_limit' };
+    adMark(p, 'spin');
+    p.dailyCounter.spinTickets++;
+    return { ok: true, tickets: p.dailyCounter.spinTickets };
+  }
+  function useSpinTicket(p) {
+    ensure(p);
+    if (p.dailyCounter.spinTickets <= 0) return { ok: false, reason: 'no_ticket' };
+    p.dailyCounter.spinTickets--;
+    return { ok: true, tickets: p.dailyCounter.spinTickets };
   }
 
   // 按时间恢复体力（读档和进菜单时调用）
@@ -244,6 +327,9 @@
     canConsume: canConsume, consume: consume, addStamina: addStamina,
     addCoins: addCoins, adAvailable: adAvailable, adMark: adMark,
     watchStamina: watchStamina, signin: signin, spin: spin,
+    sweepLimit: sweepLimit, sweepLeft: sweepLeft, sweepEligible: sweepEligible,
+    sweepReward: sweepReward, doSweep: doSweep, watchSweep: watchSweep,
+    spinTickets: spinTickets, watchSpinChance: watchSpinChance, useSpinTicket: useSpinTicket,
     newEquipment: newEquipment, _roll: _roll
   };
 })(typeof window !== 'undefined' ? window : (typeof GameGlobal !== 'undefined' ? GameGlobal : this));

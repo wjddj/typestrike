@@ -23,6 +23,52 @@
     return 'en-US';
   }
 
+  // 是否纯中文文本：中文汉字/词语英文读不出来，只读中文
+  function isChinese(text) {
+    return /[\u4e00-\u9fa5]/.test(text);
+  }
+
+  // 双语朗读：先中文，再英文。数字/字母/英文单词读两遍；中文只读一遍。
+  // 用于连续输入内容（如序列怪 "432"）读整体而非单字符。
+  Pronunciation.prototype.speakBilingual = function (text) {
+    if (!this.enabled || !text) return false;
+    text = String(text);
+    var t = Date.now ? Date.now() : new Date().getTime();
+    // 防抖：同一串 400ms 内不重复（连续快速输入只读一次整体）
+    if (text === this.lastSpoken && t - this.lastAt < 400) return false;
+    this.lastSpoken = text; this.lastAt = t;
+    var chinese = isChinese(text);
+
+    if (this.custom) {
+      try {
+        this.custom(text, 'zh-CN');
+        if (!chinese) this.custom(text, 'en-US');
+        return true;
+      } catch (e) {}
+    }
+
+    var synth = global.speechSynthesis;
+    if (!synth || typeof global.SpeechSynthesisUtterance !== 'function') return false;
+    try {
+      synth.cancel();
+      var zh = new global.SpeechSynthesisUtterance(text);
+      zh.lang = 'zh-CN';
+      zh.rate = 1.0; zh.pitch = 1.05; zh.volume = 0.9;
+      if (chinese) {
+        synth.speak(zh);
+      } else {
+        var en = new global.SpeechSynthesisUtterance(text);
+        en.lang = 'en-US';
+        en.rate = 0.95; en.pitch = 1.0; en.volume = 0.9;
+        zh.onend = function () { synth.speak(en); };
+        synth.speak(zh);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  };
+
   Pronunciation.prototype.speak = function (text) {
     if (!this.enabled || !text) return false;
     text = String(text);

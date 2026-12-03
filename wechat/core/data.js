@@ -22,11 +22,20 @@
 
   // 体力
   var STAMINA = {
-    baseMax: 20,
+    baseMax: 50,                 // 默认上限 50（用户要求 50/50）
     recoverMs: 5 * 60 * 1000,   // 5 分钟回 1
-    cost: { level: 2, daily: 3, endless: 3 },
+    cost: { level: 2, daily: 3, endless: 3, sweep: 2 },
     ad: { gain: 5, dailyLimit: 5 },
-    maxLevelBonus: 10            // 每 10 级上限 +1，上限 30
+    maxLevelBonus: 10,           // 每 10 级上限 +1
+    hardCap: 60                  // 等级加成后封顶 60
+  };
+
+  // 扫荡：已通关关卡可消耗体力快速拿奖励
+  var SWEEP = {
+    dailyBase: 3,                // 每天基础 3 次
+    adPerChance: 1,              // 看 1 次广告 +1 次
+    adDailyMax: 2,               // 每天最多看 2 次广告 → 上限 5 次
+    rewardScale: 0.8             // 扫荡奖励为实打的 80%
   };
 
   // 7 天签到（day 从 1 起）
@@ -136,7 +145,9 @@
   };
 
   // 广告每日限额
-  var AD_DAILY = { stamina: 5, hatch: 3, spin: 1, refund: 1 };
+  // spin: 看广告增加抽奖机会，每天最多 5 次（用户要求）
+  // sweep: 看广告增加扫荡机会，每天最多 2 次（基础 3 + 2 = 5）
+  var AD_DAILY = { stamina: 5, hatch: 3, spin: 5, refund: 1, sweep: 2 };
 
   // 伤害公式：攻击^2 / (攻击 + 防御)
   function damage(atk, def, critMul) {
@@ -161,7 +172,7 @@
 
   TS.data = {
     QUALITY: QUALITY, QINDEX: QINDEX,
-    STAMINA: STAMINA, SIGNIN: SIGNIN, SPIN: SPIN,
+    STAMINA: STAMINA, SWEEP: SWEEP, SIGNIN: SIGNIN, SPIN: SPIN,
     GROWTH: GROWTH, EGGS: EGGS, SYNTHESIS: SYNTHESIS,
     FOOD_VALUE: FOOD_VALUE, petExp: petExp,
     PET_POINT_GAIN: PET_POINT_GAIN,

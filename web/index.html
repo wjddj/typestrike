@@ -18,27 +18,47 @@
     <div class="ts-stats">
       <div class="ts-stat"><div class="v" id="ts-best">0</div><div class="k">最高分</div></div>
       <div class="ts-stat"><div class="v" id="ts-coins">0</div><div class="k">金币</div></div>
-      <div class="ts-stat"><div class="v" id="ts-stamina">20/20</div><div class="k">体力 · 5分钟+1</div></div>
+      <div class="ts-stat"><div class="v" id="ts-stamina">50/50</div><div class="k">体力 · 5分钟+1</div></div>
       <div class="ts-stat"><div class="v" id="ts-level">Lv.1</div><div class="k">等级</div></div>
     </div>
-    <div class="ts-mode-switch">
-      <span>发射模式：</span>
-      <button class="ts-mode-btn active" data-mode="auto">自动射击</button>
-      <button class="ts-mode-btn" data-mode="input">输入发射 · 秒杀×1.5</button>
+    <div class="ts-menu-tabs">
+      <button class="ts-tab active" data-tab="play">▶ 闯关</button>
+      <button class="ts-tab" data-tab="grow">✦ 养成</button>
+      <button class="ts-tab" data-tab="welfare" id="ts-tab-welfare">◎ 福利</button>
     </div>
-    <div class="ts-menu-buttons">
-      <button class="ts-btn primary" id="ts-play"><span class="ico">▶</span> 开始闯关</button>
-      <button class="ts-btn" id="ts-daily-btn"><span class="ico">◷</span> 每日挑战 <span style="margin-left:auto;font-size:11px;color:var(--ts-gold)">每天固定题目</span></button>
-      <button class="ts-btn" id="ts-endless-btn"><span class="ico">∞</span> 无尽模式 <span style="margin-left:auto;font-size:11px;color:var(--ts-pink)">挑战极限</span></button>
-      <button class="ts-btn gold" id="ts-signin"><span class="ico">✓</span> 每日签到</button>
-      <button class="ts-btn" id="ts-tasks-btn"><span class="ico">≡</span> 每日任务</button>
-      <button class="ts-btn" id="ts-pets-btn"><span class="ico">✦</span> 宠物 <span style="margin-left:auto;font-size:11px;color:var(--ts-green)">孵化/合成/出战</span></button>
-      <button class="ts-btn" id="ts-spin-btn"><span class="ico">◎</span> 幸运转盘 <span style="margin-left:auto;font-size:11px;color:var(--ts-gold)">抽装备/宠物蛋</span></button>
-      <button class="ts-btn" id="ts-gear-btn"><span class="ico">⚔</span> 装备</button>
-      <button class="ts-btn" id="ts-growth-btn"><span class="ico">▲</span> 角色成长</button>
-      <button class="ts-btn small" id="ts-stamina-btn"><span class="ico">+</span> 看广告 +5 体力（每天5次）</button>
+    <div class="ts-tab-panels">
+      <!-- 闯关页 -->
+      <div class="ts-tab-panel active" data-panel="play">
+        <div class="ts-mode-switch">
+          <span>发射模式：</span>
+          <button class="ts-mode-btn active" data-mode="auto">自动射击</button>
+          <button class="ts-mode-btn" data-mode="input">输入发射 · 秒杀×1.5</button>
+        </div>
+        <div class="ts-menu-buttons">
+          <button class="ts-btn primary" id="ts-play"><span class="ico">▶</span> 开始闯关</button>
+          <button class="ts-btn" id="ts-daily-btn"><span class="ico">◷</span> 每日挑战 <span style="margin-left:auto;font-size:11px;color:var(--ts-gold)">每天固定题目</span></button>
+          <button class="ts-btn" id="ts-endless-btn"><span class="ico">∞</span> 无尽模式 <span style="margin-left:auto;font-size:11px;color:var(--ts-pink)">挑战极限</span></button>
+        </div>
+      </div>
+      <!-- 养成页 -->
+      <div class="ts-tab-panel" data-panel="grow">
+        <div class="ts-menu-buttons">
+          <button class="ts-btn" id="ts-pets-btn"><span class="ico">✦</span> 宠物 <span style="margin-left:auto;font-size:11px;color:var(--ts-green)">孵化/合成/出战</span></button>
+          <button class="ts-btn" id="ts-gear-btn"><span class="ico">⚔</span> 装备 <span style="margin-left:auto;font-size:11px;color:var(--ts-dim)">技能特效</span></button>
+          <button class="ts-btn" id="ts-growth-btn"><span class="ico">▲</span> 角色成长 <span style="margin-left:auto;font-size:11px;color:var(--ts-dim)">属性加点</span></button>
+        </div>
+      </div>
+      <!-- 福利页 -->
+      <div class="ts-tab-panel" data-panel="welfare">
+        <div class="ts-menu-buttons">
+          <button class="ts-btn gold" id="ts-signin"><span class="ico">✓</span> 每日签到</button>
+          <button class="ts-btn" id="ts-tasks-btn"><span class="ico">≡</span> 每日任务 <span class="ts-badge" id="ts-task-badge" style="display:none">可领</span></button>
+          <button class="ts-btn" id="ts-spin-btn"><span class="ico">◎</span> 幸运转盘 <span style="margin-left:auto;font-size:11px;color:var(--ts-gold)">抽奖券 <b id="ts-spin-tickets">1</b></span></button>
+          <button class="ts-btn small" id="ts-stamina-btn"><span class="ico">+</span> 看广告 +5 体力（每天5次）</button>
+        </div>
+      </div>
     </div>
-    <div class="ts-menu-foot">电脑端：鼠标移动控制飞机、点击字母怪发射 · 或按 A/D 移动、敲键盘发射<br>自动射击轻松玩 · 输入发射秒杀拿高分 · 养宠物每天来几把</div>
+    <div class="ts-menu-foot">电脑端：鼠标移动控制飞机、点击字母怪发射 · 或按 A/D 移动、敲键盘发射<br>闯关页开打 · 养成页养宠 · 福利页领奖（看广告加次数）</div>
   </section>
 
   <!-- 关卡选择 -->
@@ -65,7 +85,11 @@
       <button class="ts-back" data-goto="menu">‹</button>
       <h2>每日任务</h2>
     </div>
+    <button class="ts-btn gold ts-claim-all" id="ts-claim-all">一键领取全部可领奖励</button>
+    <div class="ts-task-group-title">待完成</div>
     <div id="ts-task-list"></div>
+    <div class="ts-task-group-title">已领取</div>
+    <div id="ts-task-claimed"></div>
   </section>
 
   <!-- 宠物 -->
@@ -77,6 +101,11 @@
   <!-- 转盘 -->
   <section class="ts-screen" data-screen="spin">
     <div class="ts-head"><button class="ts-back" data-goto="menu">‹</button><h2>幸运转盘</h2></div>
+    <div class="ts-wheel-wrap">
+      <div class="ts-wheel-pointer"></div>
+      <div class="ts-wheel" id="ts-wheel"><div class="ts-wheel-labels" id="ts-wheel-labels"></div></div>
+      <div class="ts-wheel-hub">GO</div>
+    </div>
     <div id="ts-spin-info" class="ts-scroll"></div>
   </section>
 

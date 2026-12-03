@@ -386,6 +386,17 @@
       signBtn.disabled = !!signed;
     }
     this._renderFireMode();
+    // 福利页角标：抽奖券数量、可领任务数
+    var tickets = this.root.querySelector('#ts-spin-tickets');
+    if (tickets) tickets.textContent = TS.Economy.spinTickets(p);
+    var badge = this.root.querySelector('#ts-task-badge');
+    var claimable = this._claimableTasks().length;
+    if (badge) {
+      badge.style.display = claimable > 0 ? '' : 'none';
+      badge.textContent = '可领 ' + claimable;
+    }
+    var welfareTab = this.root.querySelector('#ts-tab-welfare');
+    if (welfareTab) welfareTab.classList.toggle('has-alert', claimable > 0);
   };
 
   // 看广告加体力
@@ -424,6 +435,24 @@
     var box = this.root.querySelector('#ts-level-list');
     if (!box) return;
     box.innerHTML = '';
+    // 扫荡次数条（用户要求：已通关关卡一键扫荡）
+    var sweepBar = document.createElement('div');
+    sweepBar.className = 'ts-sweep-bar';
+    var left = TS.Economy.sweepLeft(p);
+    sweepBar.innerHTML = '<span>扫荡剩余 <b>' + left + '</b>/' + TS.Economy.sweepLimit(p) + ' 次</span>' +
+      '<button class="ts-btn small" id="ts-sweep-ad">看广告 +1 次（每天最多5次）</button>';
+    box.appendChild(sweepBar);
+    var self2 = this;
+    sweepBar.querySelector('#ts-sweep-ad').onclick = function () {
+      self2.platform.showRewarded(TS.Platform.adId('sweep', self2.platform.name), '增加扫荡机会')
+        .then(function (ok) {
+          if (!ok) return;
+          var r = TS.Economy.watchSweep(self2.profile);
+          self2.storage.saveProfile(self2.profile);
+          self2._toast(r.ok ? ('扫荡机会 +1（剩 ' + r.left + ' 次）') : '今日扫荡广告次数已用完');
+          self2._renderLevels();
+        });
+    };
     CFG.CHAPTERS.forEach(function (ch) {
       var card = document.createElement('div');
       card.className = 'ts-chapter';
@@ -445,6 +474,15 @@
           btn.disabled = !unlocked;
           btn.addEventListener('click', function () { self._openDifficulties(ch.id, idx); });
           levels.appendChild(btn);
+          // 扫荡按钮：仅已通关关卡
+          if (st > 0) {
+            var swBtn = document.createElement('button');
+            swBtn.className = 'ts-level-sweep';
+            swBtn.textContent = '扫荡';
+            swBtn.title = '一键扫荡，消耗 2 体力拿奖励';
+            swBtn.addEventListener('click', function () { self._sweepLevel(ch.id, idx); });
+            levels.appendChild(swBtn);
+          }
         })(i);
       }
       card.appendChild(levels);
@@ -465,6 +503,30 @@
     var sum = 0;
     for (var i = 0; i < CFG.LEVELS_PER_CHAPTER; i++) sum += (s[id + '-' + i] || 0);
     return sum;
+  };
+
+  // 一键扫荡已通关关卡：消耗体力，直接发金币+经验
+  GameApp.prototype._sweepLevel = function (chapterId, levelIndex) {
+    var self = this;
+    var p = this.profile;
+    var key = chapterId + '-' + levelIndex;
+    var stars = (p.stars || {})[key] || 1;
+    // 难度取该关已通关的最高难度（存档未记录则按普通）
+    var diff = (p.levelDifficulty && p.levelDifficulty[key]) || 'normal';
+    var r = TS.Economy.doSweep(p, chapterId, levelIndex, diff);
+    if (!r.ok) {
+      this._toast(r.reason === 'not_cleared' ? '该关未通关，不能扫荡'
+        : (r.reason === 'sweep_limit' ? '今日扫荡次数已用完' : '体力不足'));
+      return;
+    }
+    var lv = TS.Growth.gainExp(p, r.exp);
+    p.tasks = p.tasks || {};
+    p.tasks.kills = (p.tasks.kills || 0) + 12; // 扫荡计入部分任务进度
+    this.storage.saveProfile(p);
+    this._syncEngineStats();
+    this._renderLevels();
+    this._toast('扫荡完成：+' + r.coins + '金币 +' + r.exp + '经验' +
+      (lv.leveled ? ' · 升级×' + lv.leveled : '') + '（剩 ' + r.left + ' 次）');
   };
 
   GameApp.prototype._openDifficulties = function (chapterId, levelIndex) {
@@ -501,46 +563,87 @@
     });
   };
 
-  GameApp.prototype._renderTasks = function () {
-    var box = this.root.querySelector('#ts-task-list');
-    if (!box) return;
+  // 任务定义（供列表与徽章共用）
+  GameApp.prototype._taskDefs = function () {
     var p = this.profile;
     var t = p.tasks || {};
-    var tasks = [
-      { key: 'kills', name: '击杀 50 个字符', cur: t.kills || 0, target: 50 },
-      { key: 'combo', name: '达成 15 连击', cur: t.combo || 0, target: 15 },
-      { key: 'hard', name: '完成 1 次困难模式', cur: t.hard || 0, target: 1 },
-      { key: 'daily', name: '完成 1 次每日挑战', cur: t.daily || 0, target: 1 }
+    var today = CFG.dailySeed();
+    var defs = [
+      { key: 'kills', name: '击杀 50 个字符', cur: t.kills || 0, target: 50, reward: 100 },
+      { key: 'combo', name: '达成 15 连击', cur: t.combo || 0, target: 15, reward: 100 },
+      { key: 'hard', name: '完成 1 次困难模式', cur: t.hard || 0, target: 1, reward: 150 },
+      { key: 'daily', name: '完成 1 次每日挑战', cur: t.daily || 0, target: 1, reward: 150 }
     ];
     var self = this;
+    defs.forEach(function (d) {
+      d.done = d.cur >= d.target;
+      d.claimed = !!p.achievements['task_' + d.key + '_' + today];
+      d.claimable = d.done && !d.claimed;
+    });
+    return defs;
+  };
+
+  // 可领取任务列表（徽章用）
+  GameApp.prototype._claimableTasks = function () {
+    return this._taskDefs().filter(function (d) { return d.claimable; });
+  };
+
+  // 领取单个任务奖励（doubled=是否看广告翻倍）
+  GameApp.prototype._claimTask = function (key, doubled) {
+    var defs = this._taskDefs();
+    var d = null;
+    defs.forEach(function (x) { if (x.key === key) d = x; });
+    if (!d || !d.claimable) return false;
+    var reward = d.reward * (doubled ? 2 : 1);
+    this.profile.coins += reward;
+    this.profile.achievements['task_' + key + '_' + CFG.dailySeed()] = true;
+    this.storage.saveProfile(this.profile);
+    this._toast('获得 ' + reward + ' 金币' + (doubled ? '（翻倍）' : ''));
+    this._renderTasks();
+    this._renderMenu();
+    return true;
+  };
+
+  GameApp.prototype._renderTasks = function () {
+    var box = this.root.querySelector('#ts-task-list');
+    var claimedBox = this.root.querySelector('#ts-task-claimed');
+    if (!box) return;
+    var defs = this._taskDefs();
+    var self = this;
     box.innerHTML = '';
-    tasks.forEach(function (task) {
-      var done = task.cur >= task.target;
-      var claimed = (p.achievements['task_' + task.key + '_' + CFG.dailySeed()]);
+    claimedBox && (claimedBox.innerHTML = '');
+    // 待完成（未完成 + 可领取）在上
+    defs.forEach(function (task) {
+      if (task.claimed) return;
       var div = document.createElement('div');
-      div.className = 'ts-task' + (done ? ' done' : '');
-      div.innerHTML = '<span>' + task.name + '</span><span>' + Math.min(task.cur, task.target) + '/' + task.target + '</span>';
-      if (done && !claimed) {
+      div.className = 'ts-task' + (task.claimable ? ' claimable' : (task.done ? ' done' : ''));
+      div.innerHTML = '<span>' + task.name + '</span><span>' +
+        Math.min(task.cur, task.target) + '/' + task.target + ' · +' + task.reward + '金币</span>';
+      if (task.claimable) {
         var btn = document.createElement('button');
         btn.textContent = '领取';
         btn.className = 'ts-claim';
-        btn.onclick = function () {
-          self.platform.showRewarded(TS.Platform.adId('reward', self.platform.name), '任务领奖翻倍')
-            .then(function (ok) {
-              var reward = ok ? 200 : 100;
-              self.profile.coins += reward;
-              self.profile.achievements['task_' + task.key + '_' + CFG.dailySeed()] = true;
-              self.storage.saveProfile(self.profile);
-              self._toast('获得 ' + reward + ' 金币' + (ok ? '（翻倍）' : ''));
-              self._renderTasks();
-            });
-        };
+        btn.onclick = function () { self._claimTask(task.key, false); };
         div.appendChild(btn);
-      } else if (claimed) {
-        div.innerHTML += '<span class="ts-claimed">已领</span>';
       }
       box.appendChild(div);
     });
+    if (!box.children.length) box.innerHTML = '<div class="ts-task-empty">今日任务全部领完，明天再来</div>';
+    // 已领取在下
+    defs.forEach(function (task) {
+      if (!task.claimed) return;
+      var div = document.createElement('div');
+      div.className = 'ts-task claimed';
+      div.innerHTML = '<span>' + task.name + '</span><span class="ts-claimed">已领 +' + task.reward + '金币</span>';
+      claimedBox && claimedBox.appendChild(div);
+    });
+    // 一键领取按钮
+    var allBtn = this.root.querySelector('#ts-claim-all');
+    if (allBtn) {
+      var n = this._claimableTasks().length;
+      allBtn.disabled = n === 0;
+      allBtn.textContent = n > 0 ? ('一键领取全部可领奖励（' + n + '）') : '暂无可领奖励';
+    }
   };
 
   GameApp.prototype.doSignin = function () {
@@ -692,33 +795,132 @@
   };
 
   // ---------- v2：转盘页 ----------
+  // 转盘扇区：8 格，颜色与奖池对应（装备占比高）
+  GameApp.prototype._wheelSectors = function () {
+    return [
+      { kind: 'equipment', label: '装备', color: '#60a5fa' },
+      { kind: 'coins', label: '金币', color: '#fbbf24' },
+      { kind: 'egg', label: '宠物蛋', color: '#4ade80' },
+      { kind: 'equipment', label: '装备', color: '#818cf8' },
+      { kind: 'doubleCard', label: '翻倍卡', color: '#e879f9' },
+      { kind: 'coins', label: '金币', color: '#fcd34d' },
+      { kind: 'equipment', label: '装备', color: '#38bdf8' },
+      { kind: 'stamina', label: '体力', color: '#f87171' }
+    ];
+  };
+
   GameApp.prototype._renderSpin = function () {
     var box = this.root.querySelector('#ts-spin-info');
     if (!box) return;
     var p = this.profile;
+    var tickets = TS.Economy.spinTickets(p);
     box.innerHTML =
       '<div class="ts-spin-card"><h3>幸运转盘</h3>' +
-      '<p>当前金币 <b>' + p.coins + '</b> · 单抽 100 · 十连 900（省100）</p>' +
-      '<p>奖池：装备40% · 宠物蛋25% · 胜利翻倍卡15% · 金币袋15% · 体力5%</p>' +
+      '<p>金币 <b>' + p.coins + '</b> · 抽奖券 <b id="ts-spin-tickets2">' + tickets + '</b> 张（券优先免费抽）</p>' +
       '<p class="ts-pity">保底：10连必出蓝品以上 · 50抽未出金第51抽必出金</p>' +
-      '<p>翻倍卡持有 <b>' + (p.doubleCards || 0) + '</b> 张（胜利的金币自动×2）</p>' +
       '<div class="ts-spin-btns">' +
-      '<button class="ts-btn primary" id="ts-spin1">单抽 · 100金币</button>' +
+      '<button class="ts-btn primary" id="ts-spin1">单抽 · 100金币 / 1券</button>' +
       '<button class="ts-btn gold" id="ts-spin10">十连抽 · 900金币</button>' +
-      '<button class="ts-btn" id="ts-spin-ad">看广告 · 免费单抽（每天1次）</button>' +
+      '<button class="ts-btn" id="ts-spin-ad">看广告 +1 抽奖券（每天最多5次）</button>' +
       '</div><div id="ts-spin-result"></div></div>';
+    // 转盘扇区标签
+    var labels = this.root.querySelector('#ts-wheel-labels');
+    var wheel = this.root.querySelector('#ts-wheel');
+    if (labels && wheel) {
+      var sectors = this._wheelSectors();
+      var css = sectors.map(function (s, i) {
+        return s.color + ' ' + (i * 45) + 'deg ' + ((i + 1) * 45) + 'deg';
+      }).join(',');
+      wheel.style.background = 'conic-gradient(' + css + ')';
+      labels.innerHTML = sectors.map(function (s, i) {
+        return '<span class="ts-wheel-label" style="transform:rotate(' + (i * 45 + 22.5) + 'deg) translateY(-58px) rotate(' + (-i * 45 - 22.5) + 'deg)">' + s.label + '</span>';
+      }).join('');
+    }
     var self = this;
-    document.getElementById('ts-spin1').onclick = function () { self._doSpin(1); };
-    document.getElementById('ts-spin10').onclick = function () { self._doSpin(10); };
+    document.getElementById('ts-spin1').onclick = function () { self._startSpin(1); };
+    document.getElementById('ts-spin10').onclick = function () { self._startSpin(10); };
     document.getElementById('ts-spin-ad').onclick = function () {
-      self.platform.showRewarded(TS.Platform.adId('spin', self.platform.name), '免费单抽')
+      self.platform.showRewarded(TS.Platform.adId('spin', self.platform.name), '增加抽奖机会')
         .then(function (ok) {
           if (!ok) return;
-          if (!TS.Economy.adAvailable(p, 'spin')) { self._toast('今日免费抽已用完'); return; }
-          TS.Economy.adMark(p, 'spin');
-          self._doSpin(1, true);
+          var r = TS.Economy.watchSpinChance(self.profile);
+          if (!r.ok) { self._toast('今日抽奖广告次数已用完'); return; }
+          self.storage.saveProfile(self.profile);
+          self._toast('抽奖券 +1（现有 ' + r.tickets + ' 张）');
+          self._renderSpin();
+          self._renderMenu();
         });
     };
+  };
+
+  // 转盘旋转动画：转到首个中奖结果对应扇区，停稳后弹跳展示
+  GameApp.prototype._startSpin = function (n) {
+    var self = this;
+    var p = this.profile;
+    var useTicket = (n === 1 && TS.Economy.spinTickets(p) > 0);
+    if (!useTicket && p.coins < (n === 10 ? 900 : 100)) {
+      this._toast('金币不足'); return;
+    }
+    if (useTicket) TS.Economy.useSpinTicket(p);
+    var r = TS.Economy.spin(p, n);
+    if (!r.ok) { if (useTicket) p.dailyCounter.spinTickets++; this._toast('金币不足'); return; }
+    this.storage.saveProfile(p);
+    this._syncEngineStats();
+
+    var wheel = this.root.querySelector('#ts-wheel');
+    var sectors = this._wheelSectors();
+    var first = r.results[0];
+    var targetIdx = 0;
+    for (var i = 0; i < sectors.length; i++) {
+      if (sectors[i].kind === first.kind) { targetIdx = i; break; }
+    }
+    // 指针在正上方(0deg)，扇区 i 中心在 i*45+22.5deg。旋转角 = 360*圈数 + (360 - 中心角)
+    var center = targetIdx * 45 + 22.5;
+    var delta = (360 - center) % 360;
+    var spinTurns = 5 + Math.floor(Math.random() * 2);
+    var targetDeg = spinTurns * 360 + delta;
+    if (wheel) {
+      this._wheelDeg = (this._wheelDeg || 0) + targetDeg;
+      wheel.style.transition = 'transform 3s cubic-bezier(0.12, 0.72, 0.12, 1)';
+      wheel.style.transform = 'rotate(' + this._wheelDeg + 'deg)';
+    }
+    var resultBox = this.root.querySelector('#ts-spin-result');
+    if (resultBox) resultBox.innerHTML = '<div class="ts-spin-spinning">转盘旋转中…</div>';
+    var self2 = this;
+    setTimeout(function () {
+      self2._showSpinResults(r.results);
+      self2._renderMenu();
+      var t2 = self2.root.querySelector('#ts-spin-tickets2');
+      if (t2) t2.textContent = TS.Economy.spinTickets(self2.profile);
+    }, 3100);
+  };
+
+  // 展示抽奖结果：弹跳动画
+  GameApp.prototype._showSpinResults = function (results) {
+    var box = this.root.querySelector('#ts-spin-result');
+    if (!box) return;
+    var self = this;
+    var lines = results.map(function (x) {
+      if (x.kind === 'equipment') return TS.data.QUALITY[x.quality].name + TS.data.EQUIPMENT.partName[x.part];
+      if (x.kind === 'egg') return TS.data.EGGS[x.tier].name;
+      if (x.kind === 'doubleCard') return '胜利翻倍卡';
+      if (x.kind === 'coins') return '金币+' + x.amount;
+      if (x.kind === 'stamina') return '体力+' + x.amount;
+      return x.kind;
+    });
+    box.innerHTML = '<div class="ts-spin-draws">' + lines.map(function (l, i) {
+      return '<span class="ts-prize" style="animation-delay:' + (i * 80) + 'ms">' + l + '</span>';
+    }).join('') + '</div>';
+    this._toast('抽奖完成！');
+  };
+
+  // 兼容旧调用名：_doSpin 现在走动画流程
+  GameApp.prototype._doSpin = function (n, free) {
+    if (free) {
+      // 免费单抽旧入口：转为消耗一张券
+      TS.Economy.useSpinTicket(this.profile);
+    }
+    this._startSpin(n);
   };
 
   GameApp.prototype._doSpin = function (n, free) {
