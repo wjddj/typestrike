@@ -1,0 +1,123 @@
+/**
+ * 小游戏端逻辑测试：用 Node 模拟 GameGlobal + wx API，验证三端入口与核心玩法。
+ * 运行：node 测试/小游戏端测试.js
+ * 来源：2026-12-03 本次任务
+ */
+'use strict';
+const path = require('path');
+const vm = require('vm');
+
+// 模拟 canvas + 2D context
+function makeCtx() {
+  const noop = () => {};
+  return {
+    createLinearGradient: () => ({ addColorStop: noop }),
+    beginPath: noop, arc: noop, arcTo: noop, moveTo: noop, lineTo: noop,
+    closePath: noop, fill: noop, stroke: noop, fillRect: noop, strokeRect: noop,
+    fillText: noop, save: noop, restore: noop, translate: noop, setTransform: noop,
+    clip: noop, rect: noop, setLineDash: noop, clearRect: noop, scale: noop,
+    measureText: () => ({ width: 20 }),
+    set fillStyle(v) {}, set strokeStyle(v) {}, set font(v) {}, set lineWidth(v) {},
+    set textAlign(v) {}, set textBaseline(v) {}, set globalAlpha(v) {},
+    set shadowColor(v) {}, set shadowBlur(v) {}
+  };
+}
+function makeCanvas() {
+  return {
+    width: 750, height: 1334,
+    getContext: () => makeCtx(),
+    addEventListener: () => {},
+    getBoundingClientRect: () => ({ width: 375, height: 667, left: 0, top: 0 })
+  };
+}
+
+// 模拟小游戏全局环境
+function makeEnv(apiName) {
+  const storage = {};
+  const api = {
+    createCanvas: () => makeCanvas(),
+    getSystemInfoSync: () => ({ windowWidth: 375, windowHeight: 667, pixelRatio: 2 }),
+    getStorageSync: (k) => storage[k],
+    setStorageSync: (k, v) => { storage[k] = v; },
+    removeStorageSync: (k) => { delete storage[k]; },
+    vibrateShort: () => {},
+    onTouchStart: () => {}, onTouchMove: () => {},
+    createRewardedVideoAd: () => ({ onClose: () => {}, offClose: () => {}, show: () => Promise.reject(), load: () => Promise.reject() }),
+    getLaunchOptionsSync: () => ({})
+  };
+  const sandbox = {
+    console,
+    Math, JSON, Date, Object, Array, String, Number, Promise, setTimeout, clearTimeout,
+    performance: { now: () => Date.now() },
+    requestAnimationFrame: () => 0, // 不真正循环
+    devicePixelRatio: 2,
+    confirm: () => true
+  };
+  sandbox.GameGlobal = sandbox;
+  sandbox[apiName] = api;
+  sandbox.globalThis = sandbox;
+  return sandbox;
+}
+
+// CommonJS require shim（小游戏用 require，Node 沙箱里手动注入）
+function loadFile(sandbox, file) {
+  const code = require('fs').readFileSync(file, 'utf-8');
+  vm.createContext(sandbox);
+  try {
+    vm.runInContext(code, sandbox, { filename: file });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, err: e.message };
+  }
+}
+
+function testPlatform(dir, apiName, createFn) {
+  const sandbox = makeEnv(apiName);
+  const coreDir = path.join(__dirname, '..', dir, 'core');
+  const files = ['config.js', 'data.js', 'economy.js', 'pet.js', 'growth.js',
+    'pronunciation.js', 'audio.js', 'engine.js', 'storage.js', 'platform.js',
+    'game.js', 'minigame-ui.js'];
+  for (const f of files) {
+    const r = loadFile(sandbox, path.join(coreDir, f));
+    if (!r.ok) return { platform: dir, ok: false, stage: f, err: r.err };
+  }
+  const pfFile = path.join(__dirname, '..', dir, 'platform.js');
+  let r = loadFile(sandbox, pfFile);
+  if (!r.ok) return { platform: dir, ok: false, stage: 'platform.js', err: r.err };
+
+  // 实例化平台 + MiniApp
+  try {
+    const TS = sandbox.TypeStrike;
+    const platform = TS[createFn]();
+    const app = new TS.MiniApp(makeCanvas(), platform, {
+      onTouchStart: () => {}, onTouchMove: () => {}
+    });
+    // 测打字必杀
+    app.engine.start({ difficulty: TS.config.DIFFICULTY.easy,
+      charPool: TS.config.CHAR_SETS.digit, mode: 'level' });
+    app.engine._spawnEnemy(); app.engine._spawnEnemy();
+    app.engine.enemies.forEach(e => e.text = '5');
+    app.engine.typeChar('5');
+    const result = {
+      platform: dir, ok: true,
+      platformName: platform.name,
+      score: app.engine.score,
+      combo: app.engine.combo,
+      kills: app.engine.kills,
+      particles: app.engine.particles.length,
+      lightning: app.engine.lightnings.length,
+      chapters: TS.config.CHAPTERS.length,
+      screen: app.screen
+    };
+    return result;
+  } catch (e) {
+    return { platform: dir, ok: false, stage: 'instantiate', err: e.message + '\n' + (e.stack || '').split('\n')[1] };
+  }
+}
+
+const results = [
+  testPlatform('wechat', 'wx', 'createWechatPlatform'),
+  testPlatform('douyin', 'tt', 'createDouyinPlatform'),
+  testPlatform('taptap', 'tt', 'createTapTapPlatform')
+];
+console.log(JSON.stringify(results, null, 2));

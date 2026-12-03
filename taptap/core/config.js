@@ -1,0 +1,130 @@
+/**
+ * 字弹突击 - 关卡/难度/字符库配置
+ * 全平台共用。设计来源：文档/游戏策划案.md
+ */
+(function (global) {
+  'use strict';
+  var TS = global.TypeStrike || (global.TypeStrike = {});
+
+  // 难度配置：掉落速度、生成间隔、容错次数、分数倍率
+  var DIFFICULTY = {
+    easy: {
+      key: 'easy', label: '简单', labelEn: 'Easy',
+      fallSpeed: 1.0, spawnInterval: 1200, maxMiss: 5,
+      scoreMul: 1.0, shieldChance: 0, color: '#4ade80'
+    },
+    normal: {
+      key: 'normal', label: '一般', labelEn: 'Normal',
+      fallSpeed: 1.5, spawnInterval: 900, maxMiss: 3,
+      scoreMul: 1.5, shieldChance: 0.1, color: '#fbbf24'
+    },
+    hard: {
+      key: 'hard', label: '困难', labelEn: 'Hard',
+      fallSpeed: 2.2, spawnInterval: 600, maxMiss: 2,
+      scoreMul: 2.2, shieldChance: 0.25, color: '#f87171'
+    }
+  };
+
+  // 字符库，按章节递进
+  var CHAR_SETS = {
+    digit: '0123456789'.split(''),
+    lower: 'abcdefghijklmnopqrstuvwxyz'.split(''),
+    upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''),
+    hanzi: '我你他好中大国人民天日子月水火山木金土风雨云雷电战斗快乐天空朋友家人学校游戏 forever'.replace('forever', '').split(''),
+    words: ['快乐', '天空', '战斗', '朋友', '星光', '闪电', '梦想', '勇气', '未来', '家乡',
+            '大海', '森林', '太阳', '月亮', '城市', '道路', '时间', '世界', '胜利', '希望'],
+    english: ['cat', 'dog', 'sun', 'sky', 'run', 'fly', 'game', 'hero', 'star', 'fire',
+              'love', 'win', 'jump', 'beat', 'code', 'wave', 'ice', 'rock', 'gold', 'fast']
+  };
+
+  // 章节配置
+  var CHAPTERS = [
+    { id: 1, name: '数字哨兵', setName: 'digit', color: '#22d3ee', desc: '从 0 到 9，认识射击与打字' },
+    { id: 2, name: '字母新兵', setName: 'lower', color: '#e879f9', desc: '小写字母 a-z' },
+    { id: 3, name: '字母精英', setName: 'upper', color: '#c084fc', desc: '大写字母 A-Z' },
+    { id: 4, name: '混合部队', setName: 'mix1', color: '#60a5fa', desc: '数字与字母混合' },
+    { id: 5, name: '汉字来袭', setName: 'hanzi', color: '#fbbf24', desc: '常用汉字' },
+    { id: 6, name: '词语连击', setName: 'words', color: '#fb923c', desc: '两字词语' },
+    { id: 7, name: '单词远征', setName: 'english', color: '#4ade80', desc: '3-5 字母英文单词' }
+  ];
+
+  var LEVELS_PER_CHAPTER = 5;
+
+  // 根据章节和关卡号取字符池
+  function getCharPool(chapterId, levelIndex) {
+    var ch = CHAPTERS[chapterId - 1] || CHAPTERS[0];
+    var setName = ch.setName;
+    var pool;
+    if (setName === 'mix1') {
+      pool = CHAR_SETS.digit.concat(CHAR_SETS.lower, CHAR_SETS.upper);
+    } else {
+      pool = CHAR_SETS[setName] || CHAR_SETS.digit;
+    }
+    // 低关卡缩小字符池，越往后越多
+    var maxSize = Math.min(pool.length, 5 + levelIndex * 2);
+    return pool.slice(0, maxSize);
+  }
+
+  // 每日挑战：用日期做种子，生成固定序列
+  function dailySeed() {
+    var d = new Date();
+    return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  }
+
+  // 简单可复现的伪随机（mulberry32）
+  function seededRandom(seed) {
+    var s = seed >>> 0;
+    return function () {
+      s |= 0; s = s + 0x6D2B79F5 | 0;
+      var t = Math.imul(s ^ s >>> 15, 1 | s);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  TS.config = {
+    DIFFICULTY: DIFFICULTY,
+    CHAR_SETS: CHAR_SETS,
+    CHAPTERS: CHAPTERS,
+    LEVELS_PER_CHAPTER: LEVELS_PER_CHAPTER,
+    getCharPool: getCharPool,
+    dailySeed: dailySeed,
+    seededRandom: seededRandom,
+    // 全局调参
+    TUNING: {
+      hitstopMs: 55,          // 命中停顿
+      shakeLight: 2,          // 震屏强度
+      shakeHeavy: 6,
+      particleCount: 16,      // 爆炸粒子数
+      comboThreshold: 5,      // 连击火焰阈值
+      bulletSpeed: 620,       // 子弹速度 px/s
+      playerSpeed: 340,       // 玩家移动速度 px/s
+      baseFallSpeed: 46,      // 基础掉落速度 px/s
+      killZoneRatio: 0.86,    // 底线位置比例
+      charBulletSpeed: 900,   // 字弹速度（输入模式，比普通子弹快）
+      normalHitsToKill: 4,    // 普通子弹打掉小怪的发数
+      eliteHitsToKill: 8,     // 普通子弹打掉精英的发数
+      inputScoreMul: 1.5,     // 输入模式击杀分数倍率
+      perfectScoreMul: 3,     // 完美序列击杀倍率
+      sequenceEliteEvery: 6,  // 每隔 N 只出一个序列精英
+      bossEvery: 20           // 每隔 N 只出一个 Boss
+    },
+
+    // 发射模式：auto 自动射击 / input 输入发射（字弹秒杀）
+    FIRE_MODES: {
+      auto:  { key: 'auto',  label: '自动射击', desc: '飞机自动开火，多发包磨怪' },
+      input: { key: 'input', label: '输入发射', desc: '敲字符发字弹，命中即秒杀，分数×1.5' }
+    },
+
+    // Boss 主题字符（按章节），用于堆叠造型
+    BOSS_SETS: {
+      digit: '1234567890'.split(''),
+      lower: 'abcdefghijklmnopqrstuvwxyz'.split(''),
+      upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''),
+      mix1: 'A1B2C3D4E5F6'.split(''),
+      hanzi: ['战', '斗', '中', '王', '者', '归', '来'],
+      words: '天空战斗梦想胜利'.split(''),
+      english: ['hero', 'fire', 'star', 'game', 'win']
+    }
+  };
+})(typeof window !== 'undefined' ? window : (typeof GameGlobal !== 'undefined' ? GameGlobal : this));

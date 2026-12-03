@@ -1,0 +1,987 @@
+/**
+ * 字弹突击 - 核心游戏引擎
+ * 纯 Canvas + JS，零依赖。包含实体系统、碰撞、打击感特效、渲染循环。
+ * 设计来源：文档/游戏策划案.md 第五节（打击感）与第四节（关卡难度）
+ */
+(function (global) {
+  'use strict';
+  var TS = global.TypeStrike || (global.TypeStrike = {});
+  var CFG = TS.config;
+  var T = CFG.TUNING;
+
+  // ---------- 工具函数 ----------
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function rand(a, b) { return a + Math.random() * (b - a); }
+  function pick(arr) { return arr[Math.floor(Math.random() * arr.length)] || ''; }
+
+  // ---------- 粒子 ----------
+  function Particle(x, y, vx, vy, color, size, life) {
+    this.x = x; this.y = y; this.vx = vx; this.vy = vy;
+    this.color = color; this.size = size; this.life = life; this.maxLife = life;
+  }
+  Particle.prototype.update = function (dt) {
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.vy += 180 * dt; // 重力
+    this.vx *= 0.98;
+    this.life -= dt;
+  };
+  Particle.prototype.draw = function (ctx) {
+    var a = clamp(this.life / this.maxLife, 0, 1);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = this.color;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.size * a, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  };
+
+  // ---------- 飘字 ----------
+  function FloatText(x, y, text, color, size) {
+    this.x = x; this.y = y; this.text = text;
+    this.color = color || '#fff'; this.size = size || 18;
+    this.life = 0.9; this.maxLife = 0.9;
+    this.vy = -60;
+  }
+  FloatText.prototype.update = function (dt) {
+    this.y += this.vy * dt;
+    this.life -= dt;
+  };
+  FloatText.prototype.draw = function (ctx) {
+    var a = clamp(this.life / this.maxLife, 0, 1);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = this.color;
+    ctx.font = 'bold ' + this.size + 'px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur = 8;
+    ctx.fillText(this.text, this.x, this.y);
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  };
+
+  // ---------- 子弹 ----------
+  function Bullet(x, y) {
+    this.x = x; this.y = y; this.vy = -T.bulletSpeed; this.dead = false;
+  }
+  Bullet.prototype.update = function (dt) {
+    this.y += this.vy * dt;
+    if (this.y < -20) this.dead = true;
+  };
+  Bullet.prototype.draw = function (ctx) {
+    ctx.fillStyle = '#a5f3fc';
+    ctx.shadowColor = '#22d3ee';
+    ctx.shadowBlur = 10;
+    ctx.fillRect(this.x - 2, this.y - 8, 4, 14);
+    ctx.shadowBlur = 0;
+  };
+
+  // ---------- 字弹（输入模式：带字符，飞向匹配目标） ----------
+  function CharBullet(text, x, y, target) {
+    this.text = text; this.x = x; this.y = y;
+    this.target = target || null;
+    this.dead = false;
+    this.life = 1.4;
+    this.color = '#f0abfc';
+  }
+  CharBullet.prototype.update = function (dt) {
+    this.life -= dt;
+    if (this.life <= 0) { this.dead = true; return; }
+    // 有目标则追踪，无目标则直飞向上
+    var tx, ty;
+    if (this.target && !this.target.dead) {
+      tx = this.target.x; ty = this.target.y;
+    } else {
+      tx = this.x; ty = this.y - 200;
+    }
+    var dx = tx - this.x, dy = ty - this.y;
+    var d = Math.sqrt(dx * dx + dy * dy) || 1;
+    var sp = T.charBulletSpeed;
+    this.x += (dx / d) * sp * dt;
+    this.y += (dy / d) * sp * dt;
+    if (this.y < -20) this.dead = true;
+  };
+  CharBullet.prototype.draw = function (ctx) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(240,171,252,0.22)';
+    ctx.strokeStyle = this.color;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, 13, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(this.text, this.x, this.y + 1);
+    ctx.restore();
+  };
+
+  // ---------- 敌人（带字符的怪） ----------
+  function Enemy(text, x, y, speed, color, shield, scale, opts) {
+    opts = opts || {};
+    this.text = text; this.x = x; this.y = y;
+    this.speed = speed; this.color = color;
+    this.shield = shield || 0; // 护盾层数，需打多次字符
+    this.maxShield = shield || 0;
+    this.scale = scale || 1;
+    this.dead = false;
+    this.flash = 0;       // 受击闪白
+    this.knock = 0;       // 击退位移
+    this.phase = Math.random() * Math.PI * 2;
+    this.hp = 1;          // 子弹伤害用
+    this.bulletHits = 0;
+    this.kind = opts.kind || 'normal';       // normal / elite / boss
+    this.sequence = opts.sequence || null;   // 序列怪：字符数组
+    this.seqIndex = 0;                        // 当前要求输入的序列位置
+    this.wrongShield = 0;                     // 错序叠加的护盾
+    this.chars = opts.chars || null;          // 堆叠怪：显示的字符块（含 boss）
+    this.hitsToKill = opts.hitsToKill || T.normalHitsToKill;
+  }
+  Enemy.prototype.update = function (dt, time) {
+    this.y += this.speed * dt;
+    this.flash -= dt;
+    this.knock *= 0.9;
+    this.phase += dt * 3;
+  };
+  Enemy.prototype.draw = function (ctx) {
+    var x = this.x;
+    var y = this.y - this.knock;
+    var bob = Math.sin(this.phase) * 2;
+    y += bob;
+    var flash = this.flash > 0;
+    ctx.save();
+
+    // 堆叠怪 / Boss：字符块拼成身体轮廓
+    if (this.chars && this.chars.length > 1) {
+      var cols = this.kind === 'boss' ? 4 : 3;
+      var cell = (this.kind === 'boss' ? 30 : 24) * this.scale;
+      var rows = Math.ceil(this.chars.length / cols);
+      var startX = x - (cols * cell) / 2 + cell / 2;
+      var startY = y - (rows * cell) / 2 + cell / 2;
+      // Boss 外层光环
+      if (this.kind === 'boss') {
+        ctx.strokeStyle = flash ? '#fff' : 'rgba(255,90,90,0.55)';
+        ctx.lineWidth = 3;
+        ctx.shadowColor = '#ff5a5a'; ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(cols, rows) * cell * 0.62, 0, Math.PI * 2);
+        ctx.stroke(); ctx.shadowBlur = 0;
+      }
+      for (var ci = 0; ci < this.chars.length; ci++) {
+        var col = ci % cols, row = Math.floor(ci / cols);
+        var cx = startX + col * cell, cy = startY + row * cell;
+        // 序列进度：已打过的块变暗，当前要求块高亮
+        var done = this.sequence && row * cols + col < this.seqIndex;
+        var cur = this.sequence && row * cols + col === this.seqIndex;
+        ctx.fillStyle = flash ? '#fff' : (done ? 'rgba(74,222,128,0.18)' : 'rgba(10,15,35,0.9)');
+        ctx.strokeStyle = flash ? '#fff' : (cur ? '#fde047' : this.color);
+        ctx.lineWidth = cur ? 2.5 : 1.5;
+        if (cur) { ctx.shadowColor = '#fde047'; ctx.shadowBlur = 12; }
+        ctx.beginPath();
+        ctx.rect(cx - cell * 0.42, cy - cell * 0.42, cell * 0.84, cell * 0.84);
+        ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+        ctx.fillStyle = flash ? '#000' : (done ? '#4ade80' : '#fff');
+        ctx.font = 'bold ' + Math.round(cell * 0.5) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(this.chars[ci], cx, cy + 1);
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 普通怪：单个发光球
+    var r = (16 + this.text.length * 4) * this.scale;
+    if (this.shield > 0 || this.wrongShield > 0) {
+      ctx.strokeStyle = 'rgba(248,113,113,0.8)';
+      ctx.lineWidth = 2;
+      ctx.shadowColor = '#f87171';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 8 + this.wrongShield * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+    ctx.fillStyle = flash ? '#fff' : 'rgba(10,15,35,0.9)';
+    ctx.strokeStyle = flash ? '#fff' : this.color;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = flash ? '#000' : '#fff';
+    ctx.font = 'bold ' + Math.round(16 * this.scale) + 'px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(this.text, x, y + 1);
+    ctx.restore();
+  };
+
+  // ---------- 雷电链 ----------
+  function Lightning(x1, y1, x2, y2) {
+    this.x1 = x1; this.y1 = y1; this.x2 = x2; this.y2 = y2;
+    this.life = 0.22; this.maxLife = 0.22;
+    this.segments = [];
+    var n = 8;
+    for (var i = 0; i <= n; i++) {
+      var t = i / n;
+      var bx = x1 + (x2 - x1) * t;
+      var by = y1 + (y2 - y1) * t;
+      if (i > 0 && i < n) { bx += rand(-14, 14); by += rand(-14, 14); }
+      this.segments.push({ x: bx, y: by });
+    }
+  }
+  Lightning.prototype.update = function (dt) { this.life -= dt; };
+  Lightning.prototype.draw = function (ctx) {
+    var a = clamp(this.life / this.maxLife, 0, 1);
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 16;
+    ctx.beginPath();
+    ctx.moveTo(this.segments[0].x, this.segments[0].y);
+    for (var i = 1; i < this.segments.length; i++) {
+      ctx.lineTo(this.segments[i].x, this.segments[i].y);
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  };
+
+  // ---------- 引擎 ----------
+  function Engine(canvas, opts) {
+    opts = opts || {};
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.platform = opts.platform || {};
+    this.audio = new TS.AudioEngine();
+    this.random = Math.random;
+    this.W = 480;  // 逻辑宽
+    this.H = 800;  // 逻辑高
+    this.scale = 1;
+    this.offsetX = 0;
+    this.offsetY = 0;
+    this.running = false;
+    this.state = 'idle';
+    this.listeners = opts.listeners || {};
+
+    // 游戏状态
+    this.score = 0;
+    this.combo = 0;
+    this.maxCombo = 0;
+    this.kills = 0;
+    this.missed = 0;
+    this.maxMiss = 5;
+    this.lives = 3;
+    this.time = 0;
+    this.elapsed = 0;
+    this.difficulty = CFG.DIFFICULTY.easy;
+    this.charPool = CFG.CHAR_SETS.digit;
+    this.spawnTimer = 0;
+
+    // 实体
+    this.player = { x: this.W / 2, y: this.H - 90, w: 34, h: 34, invincible: 0 };
+    this.bullets = [];
+    this.enemies = [];
+    this.particles = [];
+    this.floats = [];
+    this.lightnings = [];
+    this.stars = [];
+
+    // 特效状态
+    this.hitstop = 0;
+    this.shake = 0;
+    this.flash = 0;
+    this.bgPhase = 0;
+
+    // v2：发射模式与养成接线
+    this.fireMode = 'auto';                       // auto / input
+    this.pronunciation = TS.Pronunciation ? new TS.Pronunciation()
+      : { speak: function () { return false; }, setEnabled: function () {}, setCustom: function () {} };
+    this.charBullets = [];                        // 输入模式的字弹
+    this.spawnCount = 0;                          // 已生成怪数（用于序列精英/Boss 节奏）
+    this.charStats = null;                        // 由外部注入的角色最终属性 {atk,def,hp,crit,skill,coin}
+    this.weaponEffect = null;                     // 由装备注入的攻击特效 {effect,color}
+    this.skillBooks = 0;
+
+    this._lastTime = 0;
+    this._shootTimer = 0;
+    this._candCache = '';
+    this._loop = this._loop.bind(this);
+    this._buildStars();
+    this._bindInput();
+    this.resize();
+  }
+
+  Engine.prototype._buildStars = function () {
+    this.stars = [];
+    for (var i = 0; i < 60; i++) {
+      this.stars.push({
+        x: Math.random() * this.W,
+        y: Math.random() * this.H,
+        s: rand(0.5, 2),
+        v: rand(10, 45)
+      });
+    }
+  };
+
+  Engine.prototype.resize = function () {
+    var rect = this.canvas.getBoundingClientRect();
+    var dpr = global.devicePixelRatio || 1;
+    var cssW = rect.width || this.W;
+    var cssH = rect.height || this.H;
+    this.canvas.width = Math.round(cssW * dpr);
+    this.canvas.height = Math.round(cssH * dpr);
+    // 逻辑坐标 480x800 等比缩放到 css 尺寸
+    var s = Math.min(cssW / this.W, cssH / this.H);
+    this.scale = s * dpr;
+    this.offsetX = (cssW * dpr - this.W * this.scale) / 2;
+    this.offsetY = (cssH * dpr - this.H * this.scale) / 2;
+  };
+
+  Engine.prototype._emit = function (name, data) {
+    if (this.listeners[name]) this.listeners[name](data);
+  };
+
+  Engine.prototype._bindInput = function () {
+    var self = this;
+    this._keys = {};
+    // 小游戏环境（wx/tt）没有 DOM 事件，输入由 MiniApp 层通过 api.onTouchStart 接管。
+    // 这里只在浏览器 DOM 环境绑定键盘/鼠标，保证一份核心代码全平台通用。
+    var hasWinEvent = typeof global.addEventListener === 'function';
+    var hasCanvasEvent = this.canvas && typeof this.canvas.addEventListener === 'function';
+
+    if (hasWinEvent) {
+      // 键盘移动 + 打字必杀
+      global.addEventListener('keydown', function (e) {
+        if (self.state !== 'playing') return;
+        var k = e.key;
+        self._keys[k] = true;
+        if (k.length === 1 && /[0-9a-zA-Z]/.test(k)) {
+          e.preventDefault();
+          self.typeChar(k);
+        }
+      });
+      global.addEventListener('keyup', function (e) { self._keys[e.key] = false; });
+    }
+
+    if (hasCanvasEvent) {
+      var dragging = false;
+      function moveTo(clientX) {
+        var rect = self.canvas.getBoundingClientRect();
+        var cssX = clientX - rect.left;
+        var lx = (cssX * (global.devicePixelRatio || 1) - self.offsetX) / self.scale;
+        self.player.x = clamp(lx, 24, self.W - 24);
+      }
+      this.canvas.addEventListener('mousedown', function (e) { dragging = true; moveTo(e.clientX); });
+      if (hasWinEvent) global.addEventListener('mouseup', function () { dragging = false; });
+      this.canvas.addEventListener('mousemove', function (e) { if (dragging) moveTo(e.clientX); });
+      this.canvas.addEventListener('touchstart', function (e) {
+        if (e.touches.length) moveTo(e.touches[0].clientX);
+        e.preventDefault();
+      }, { passive: false });
+      this.canvas.addEventListener('touchmove', function (e) {
+        if (e.touches.length) moveTo(e.touches[0].clientX);
+        e.preventDefault();
+      }, { passive: false });
+    }
+  };
+
+  // ---------- 游戏控制 ----------
+  Engine.prototype.start = function (cfg) {
+    cfg = cfg || {};
+    this.audio.resume();
+    this.difficulty = cfg.difficulty || CFG.DIFFICULTY.easy;
+    this.charPool = cfg.charPool || CFG.CHAR_SETS.digit;
+    this.random = cfg.seed ? CFG.seededRandom(cfg.seed) : Math.random;
+    this.mode = cfg.mode || 'level';
+    this.fireMode = cfg.fireMode || this.fireMode || 'auto';
+    if (cfg.charStats) this.charStats = cfg.charStats;
+    if (cfg.weaponEffect) this.weaponEffect = cfg.weaponEffect;
+    if (cfg.speakEnabled !== undefined) this.pronunciation.setEnabled(cfg.speakEnabled);
+    this.score = 0; this.combo = 0; this.maxCombo = 0;
+    this.kills = 0; this.missed = 0;
+    this.maxMiss = this.difficulty.maxMiss;
+    this.lives = 3;
+    this.elapsed = 0;
+    this.spawnTimer = 0;
+    this.spawnCount = 0;
+    this.bullets = []; this.enemies = []; this.particles = [];
+    this.floats = []; this.lightnings = []; this.charBullets = [];
+    this.hitstop = 0; this.shake = 0; this.flash = 0;
+    this.player.x = this.W / 2; this.player.invincible = 1;
+    this.state = 'playing';
+    this.running = true;
+    if (!this._rafStarted) {
+      this._rafStarted = true;
+      this._lastTime = performance.now();
+      requestAnimationFrame(this._loop);
+    }
+    this._emit('state', { state: 'playing' });
+    this._updateCandidates();
+  };
+
+  // 切换发射模式（关卡内随时可切）
+  Engine.prototype.setFireMode = function (mode) {
+    if (mode !== 'auto' && mode !== 'input') return false;
+    this.fireMode = mode;
+    this._emit('firemode', { mode: mode });
+    return true;
+  };
+
+  Engine.prototype.pause = function () {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    this._emit('state', { state: 'paused' });
+  };
+  Engine.prototype.resume = function () {
+    if (this.state !== 'paused') return;
+    this.state = 'playing';
+    this._emit('state', { state: 'playing' });
+  };
+  Engine.prototype.stop = function () {
+    this.state = 'idle';
+    this._emit('state', { state: 'idle' });
+  };
+
+  // ---------- 主循环 ----------
+  Engine.prototype._loop = function (now) {
+    if (!this.running) return;
+    var dt = (now - this._lastTime) / 1000;
+    this._lastTime = now;
+    if (dt > 0.05) dt = 0.05; // 防止切后台后跳帧
+    this.time += dt;
+
+    if (this.state === 'playing') {
+      if (this.hitstop > 0) {
+        this.hitstop -= dt;
+      } else {
+        this._update(dt);
+      }
+    }
+    // externalRender=true 时由外部 UI 层统一调度绘制，避免单 canvas 冲突
+    if (!this.externalRender) this._draw();
+    requestAnimationFrame(this._loop);
+  };
+
+  Engine.prototype._update = function (dt) {
+    var self = this;
+    this.elapsed += dt;
+    this.bgPhase += dt;
+
+    // 玩家移动（键盘）
+    var dir = 0;
+    if (this._keys['a'] || this._keys['A'] || this._keys['ArrowLeft']) dir -= 1;
+    if (this._keys['d'] || this._keys['D'] || this._keys['ArrowRight']) dir += 1;
+    this.player.x = clamp(this.player.x + dir * T.playerSpeed * dt, 24, this.W - 24);
+    if (this.player.invincible > 0) this.player.invincible -= dt;
+
+    // 自动开火：仅 auto 模式。input 模式改由 typeChar 发字弹
+    if (this.fireMode === 'auto') {
+      this._shootTimer -= dt;
+      if (this._shootTimer <= 0) {
+        this._shootTimer = 0.18;
+        this.bullets.push(new Bullet(this.player.x, this.player.y - 18));
+        this.audio.shoot();
+      }
+    }
+
+    // 生成敌人
+    this.spawnTimer -= dt * 1000;
+    if (this.spawnTimer <= 0) {
+      this.spawnTimer = this.difficulty.spawnInterval * rand(0.85, 1.15);
+      this._spawnEnemy();
+    }
+
+    // 更新子弹
+    this.bullets.forEach(function (b) { b.update(dt); });
+    this.bullets = this.bullets.filter(function (b) { return !b.dead; });
+
+    // 更新字弹：命中目标或同字符怪即秒杀（输入发射模式）
+    this.charBullets.forEach(function (cb) { cb.update(dt); });
+    var aliveCB = [];
+    for (var ci = 0; ci < this.charBullets.length; ci++) {
+      var cb = this.charBullets[ci];
+      if (cb.dead) continue;
+      var target = null;
+      if (cb.target && !cb.target.dead) target = cb.target;
+      else {
+        for (var cei = 0; cei < this.enemies.length; cei++) {
+          var ce = this.enemies[cei];
+          if (ce.dead || ce.sequence) continue;
+          if (ce.text === cb.text || (/[a-zA-Z]/.test(cb.text) && ce.text.toLowerCase() === cb.text.toLowerCase())) {
+            target = ce; break;
+          }
+        }
+      }
+      if (target) {
+        var cdx = cb.x - target.x, cdy = cb.y - target.y;
+        var crr = (20 + target.text.length * 4) * target.scale;
+        if (cdx * cdx + cdy * cdy < crr * crr) {
+          cb.dead = true;
+          if (target.shield > 0) {
+            target.shield--;
+            target.flash = 0.12;
+            self.audio.hit();
+            self._float(target.x, target.y - 20, '破盾', '#f87171', 15);
+          } else {
+            self._killEnemy(target, true);
+            self.pronunciation.speak(cb.text);
+            self._afterKill(1, false, cb.text);
+          }
+          continue;
+        }
+      }
+      aliveCB.push(cb);
+    }
+    this.charBullets = aliveCB;
+
+    // 更新敌人 + 漏怪判定
+    var killY = this.H * T.killZoneRatio;
+    for (var i = 0; i < this.enemies.length; i++) {
+      var e = this.enemies[i];
+      e.update(dt, this.time);
+      if (e.y > killY && !e.dead) {
+        e.dead = true;
+        this.missed++;
+        this.combo = 0;
+        this._emit('miss', { missed: this.missed, maxMiss: this.maxMiss });
+        this._shake(T.shakeLight);
+        if (this.missed >= this.maxMiss) {
+          this._gameOver(false);
+          return;
+        }
+      }
+    }
+    this.enemies = this.enemies.filter(function (e) { return !e.dead; });
+
+    // 子弹碰撞：普通射击只能磨血，字符必杀才是主力
+    for (var bi = 0; bi < this.bullets.length; bi++) {
+      var b = this.bullets[bi];
+      for (var ei = 0; ei < this.enemies.length; ei++) {
+        var en = this.enemies[ei];
+        if (b.dead || en.dead) continue;
+        var dx = b.x - en.x;
+        var dy = b.y - en.y;
+        var rr = 18 * en.scale;
+        if (dx * dx + dy * dy < rr * rr) {
+          b.dead = true;
+          en.bulletHits++;
+          en.flash = 0.08;
+          en.knock = 8;
+          this.audio.hit();
+          this._burst(b.x, b.y, en.color, 4, 0.4);
+          // 普通子弹需要多发才能打掉，序列/Boss 怪更耐打，鼓励用字符必杀
+          var need = en.hitsToKill + (en.wrongShield || 0) * 2;
+          if (en.bulletHits >= need) {
+            this._killEnemy(en, false);
+          }
+        }
+      }
+    }
+    this.bullets = this.bullets.filter(function (b) { return !b.dead; });
+
+    // 更新特效
+    this.particles.forEach(function (p) { p.update(dt); });
+    this.particles = this.particles.filter(function (p) { return p.life > 0; });
+    this.floats.forEach(function (f) { f.update(dt); });
+    this.floats = this.floats.filter(function (f) { return f.life > 0; });
+    this.lightnings.forEach(function (l) { l.update(dt); });
+    this.lightnings = this.lightnings.filter(function (l) { return l.life > 0; });
+    if (this.shake > 0) this.shake -= dt * 26;
+    if (this.flash > 0) this.flash -= dt * 4;
+
+    this._updateCandidates();
+    this._emit('tick', {
+      score: this.score, combo: this.combo, kills: this.kills,
+      missed: this.missed, maxMiss: this.maxMiss, elapsed: this.elapsed
+    });
+  };
+
+  Engine.prototype._spawnEnemy = function () {
+    this.spawnCount++;
+    var x = rand(60, this.W - 60);
+    var speed = T.baseFallSpeed * this.difficulty.fallSpeed * rand(0.9, 1.15);
+
+    // Boss：按节奏出现，用章节主题字符堆叠成巨兽，带完整序列
+    if (this.spawnCount % T.bossEvery === 0) {
+      var bossSet = this._bossChars();
+      this.enemies.push(new Enemy(bossSet[0], x, -60, speed * 0.55, '#ff5a5a', 1, 1.0, {
+        kind: 'boss',
+        chars: bossSet.slice(),
+        sequence: bossSet.slice(),
+        hitsToKill: T.eliteHitsToKill * 3
+      }));
+      this._emit('boss', { chars: bossSet });
+      return;
+    }
+
+    // 序列精英：按节奏出现，2-3 字符带顺序，需按顺序输入
+    if (this.spawnCount % T.sequenceEliteEvery === 0) {
+      var seq = [pick(this.charPool), pick(this.charPool), pick(this.charPool)];
+      // 去重保证序列可辨
+      var seen = {};
+      seq = seq.filter(function (c) { if (seen[c]) return false; seen[c] = 1; return true; });
+      if (seq.length < 2) seq.push(pick(this.charPool));
+      this.enemies.push(new Enemy(seq[0], x, -40, speed * 0.8, '#fbbf24', 0, 1.1, {
+        kind: 'elite', chars: seq.slice(), sequence: seq.slice(),
+        hitsToKill: T.eliteHitsToKill
+      }));
+      return;
+    }
+
+    // 普通怪
+    var text = pick(this.charPool);
+    var isShield = this.random() < this.difficulty.shieldChance;
+    var scale = text.length > 2 ? 1.15 : 1;
+    var color = this._colorFor(text);
+    this.enemies.push(new Enemy(text, x, -30, speed, color, isShield ? 1 : 0, scale, {
+      kind: 'normal', hitsToKill: T.normalHitsToKill
+    }));
+  };
+
+  // 取当前字符池对应的 Boss 堆叠字符
+  Engine.prototype._bossChars = function () {
+    var forDigit = this.charPool.every(function (c) { return /^[0-9]+$/.test(c); });
+    var set;
+    if (forDigit) set = CFG.BOSS_SETS.digit;
+    else if (this.charPool.some(function (c) { return /[\u4e00-\u9fa5]/.test(c); })) set = CFG.BOSS_SETS.hanzi;
+    else if (this.charPool.some(function (c) { return /^[A-Z]+$/.test(c); })) set = CFG.BOSS_SETS.upper;
+    else if (this.charPool.some(function (c) { return /^[a-z]+$/.test(c); })) set = CFG.BOSS_SETS.lower;
+    else set = CFG.BOSS_SETS.mix1;
+    // 打乱后取一段，增加变化
+    var arr = set.slice();
+    for (var i = arr.length - 1; i > 0; i--) {
+      var j = Math.floor(this.random() * (i + 1));
+      var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr.slice(0, Math.min(8, arr.length));
+  };
+
+  Engine.prototype._colorFor = function (text) {
+    if (/^[0-9]+$/.test(text)) return '#22d3ee';
+    if (/^[a-z]+$/.test(text)) return '#e879f9';
+    if (/^[A-Z]+$/.test(text)) return '#c084fc';
+    if (/[\u4e00-\u9fa5]/.test(text)) return '#fbbf24';
+    return '#4ade80';
+  };
+
+  // ---------- 字符输入（核心玩法） ----------
+  Engine.prototype.typeChar = function (ch) {
+    if (this.state !== 'playing' || !ch) return;
+    ch = String(ch);
+
+    // 序列怪优先：若当前要求字符与输入一致，推进序列；否则重置并加护盾
+    var self = this;
+    var seqEnemies = this.enemies.filter(function (e) { return e.sequence && !e.dead; });
+    for (var si = 0; si < seqEnemies.length; si++) {
+      var se = seqEnemies[si];
+      var want = se.sequence[se.seqIndex];
+      var hit = (want === ch) || (/[a-zA-Z]/.test(want) && want.toLowerCase() === ch.toLowerCase());
+      if (!hit) continue;
+      se.seqIndex++;
+      se.flash = 0.1;
+      se.knock = 6;
+      this.pronunciation.speak(ch);
+      this.lightnings.push(new Lightning(this.player.x, this.player.y - 20, se.x, se.y));
+      if (this.fireMode === 'input') this.charBullets.push(new CharBullet(ch, this.player.x, this.player.y - 18, se));
+      this.audio.hit();
+      this._float(se.x, se.y - 26, ch + ' ✓', '#4ade80', 16);
+      // 序列完成：完美击杀
+      if (se.seqIndex >= se.sequence.length) {
+        this._perfectKill(se);
+        this._afterKill(1, true, ch);
+      } else {
+        this._emit('sequence', { progress: se.seqIndex, total: se.sequence.length, kind: se.kind });
+      }
+      // 序列怪一次输入只命中一个目标
+      this._updateCandidates();
+      return;
+    }
+
+    // 若场上有序列怪且玩家输错了它要求的字符，给该序列怪加错序护盾
+    if (seqEnemies.length) {
+      seqEnemies.forEach(function (e) {
+        var want = e.sequence[e.seqIndex];
+        var same = (want === ch) || (/[a-zA-Z]/.test(want) && want.toLowerCase() === ch.toLowerCase());
+        if (!same) {
+          e.seqIndex = 0;
+          e.wrongShield = (e.wrongShield || 0) + 1;
+          self._float(e.x, e.y - 26, '顺序错!', '#f87171', 15);
+        }
+      });
+    }
+
+    // 普通怪匹配
+    var matches = this.enemies.filter(function (e) { return e.text === ch && !e.sequence; });
+    if (!matches.length && /[a-zA-Z]/.test(ch)) {
+      matches = this.enemies.filter(function (e) {
+        return !e.sequence && e.text.toLowerCase() === ch.toLowerCase();
+      });
+    }
+    if (!matches.length) {
+      if (this.combo > 0) {
+        this.combo = 0;
+        this._float(this.player.x, this.player.y - 40, 'MISS', '#f87171', 16);
+        this._emit('combo', { combo: 0 });
+      }
+      return;
+    }
+
+    var killed = 0;
+    matches.forEach(function (e) {
+      // 读音：命中即朗读（输入模式为主，自动模式也生效）
+      self.pronunciation.speak(ch);
+      if (self.fireMode === 'input') {
+        self.charBullets.push(new CharBullet(ch, self.player.x, self.player.y - 18, e));
+      }
+      if (e.shield > 0) {
+        e.shield--;
+        e.flash = 0.12;
+        self.audio.hit();
+        self._float(e.x, e.y - 20, '破盾', '#f87171', 15);
+        self._burst(e.x, e.y, '#f87171', 8, 0.6);
+      } else {
+        // 输入正确直接秒杀；自动模式下 typeChar 也是字符必杀，同样秒杀
+        self._killEnemy(e, true);
+        killed++;
+      }
+      self.lightnings.push(new Lightning(self.player.x, self.player.y - 20, e.x, e.y));
+    });
+
+    if (killed > 0) this._afterKill(killed, this._checkCrit(matches), ch);
+  };
+
+  // 完美序列击杀：雷电链 + 大量金币 + 3 倍分
+  Engine.prototype._perfectKill = function (e) {
+    e.dead = true;
+    this._burst(e.x, e.y, '#fde047', T.particleCount * 2, 1.6);
+    this.audio.crit();
+    this.audio.explode();
+    this.flash = 1.0;
+    this._shake(T.shakeHeavy * 1.6);
+    // 多条雷电链
+    for (var i = 0; i < 4; i++) {
+      var tx = e.x + rand(-60, 60), ty = e.y + rand(-40, 40);
+      this.lightnings.push(new Lightning(this.player.x, this.player.y - 20, tx, ty));
+    }
+    this._float(e.x, e.y - 40, '完美击杀!', '#fde047', 24);
+    this._emit('perfect', { kind: e.kind, chars: e.sequence });
+  };
+
+  // 击杀后的统一结算：连击、分数、音效、飘字
+  Engine.prototype._afterKill = function (count, crit, ch) {
+    this.combo += count;
+    if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+    var mul = 1 + Math.floor(this.combo / 5) * 0.5;
+    var modeMul = this.fireMode === 'input' ? T.inputScoreMul : 1;
+    var gained = Math.round(50 * count * this.difficulty.scoreMul * mul * modeMul * (crit ? 2 : 1));
+    this.score += gained;
+    this.kills += count;
+
+    this.audio.slash(this.combo);
+    if (crit) this.audio.crit();
+    if (this.combo > 0 && this.combo % 5 === 0) this.audio.combo(this.combo / 5);
+
+    this.flash = Math.max(this.flash, 0.6);
+    this._shake(count > 1 ? T.shakeHeavy : T.shakeLight);
+    this.hitstop = T.hitstopMs / 1000;
+    this._float(this.player.x, this.player.y - 60,
+      '+' + gained + (crit ? ' 暴击!' : ''), crit ? '#fde047' : '#a5f3fc', crit ? 22 : 18);
+    if (this.combo >= T.comboThreshold) {
+      this._float(this.player.x, this.player.y - 90, 'COMBO x' + this.combo, '#fb923c', 16);
+    }
+    this._emit('combo', { combo: this.combo, multiplier: mul });
+    this._emit('score', { score: this.score, gained: gained, crit: crit });
+  };
+
+  Engine.prototype._checkCrit = function (matches) {
+    var killY = this.H * T.killZoneRatio;
+    return matches.some(function (e) { return e.y > killY * 0.78; });
+  };
+
+  Engine.prototype._killEnemy = function (e, byChar) {
+    e.dead = true;
+    this._burst(e.x, e.y, e.color, T.particleCount, 1);
+    this.audio.explode();
+    if (!byChar) {
+      this.score += Math.round(20 * this.difficulty.scoreMul);
+      this._float(e.x, e.y, '+' + Math.round(20 * this.difficulty.scoreMul), '#94a3b8', 14);
+    }
+  };
+
+  Engine.prototype._burst = function (x, y, color, count, power) {
+    for (var i = 0; i < count; i++) {
+      var a = Math.random() * Math.PI * 2;
+      var sp = rand(60, 220) * (power || 1);
+      this.particles.push(new Particle(x, y, Math.cos(a) * sp, Math.sin(a) * sp,
+        color, rand(2, 5), rand(0.3, 0.7)));
+    }
+  };
+
+  Engine.prototype._float = function (x, y, text, color, size) {
+    this.floats.push(new FloatText(x, y, text, color, size));
+  };
+
+  Engine.prototype._shake = function (v) {
+    this.shake = Math.max(this.shake, v);
+  };
+
+  // ---------- 候选字符（移动端用） ----------
+  Engine.prototype._updateCandidates = function () {
+    var set = {};
+    var need = [];
+    this.enemies.forEach(function (e) {
+      if (e.sequence && !e.dead) {
+        // 序列怪：只提示当前要求输入的字符（最高优先级）
+        if (e.seqIndex < e.sequence.length) need.push(e.sequence[e.seqIndex]);
+      } else if (e.shield <= 0 && !e.dead) {
+        set[e.text] = 1;
+      }
+    });
+    var others = Object.keys(set).sort();
+    // 优先序列字符，其余补齐，最多 8 个
+    var list = need.concat(others.filter(function (c) { return need.indexOf(c) < 0; })).slice(0, 8);
+    var key = list.join('|');
+    if (key !== this._candCache) {
+      this._candCache = key;
+      this._emit('candidates', { candidates: list, sequenceMode: need.length > 0 });
+    }
+  };
+
+  // ---------- 结算 ----------
+  Engine.prototype._gameOver = function (win) {
+    this.state = 'result';
+    this.audio[win ? 'win' : 'fail']();
+    var self = this;
+    // 结算前最后一批粒子
+    this.enemies.forEach(function (e) { self._burst(e.x, e.y, e.color, 8, 0.6); });
+    this._emit('result', {
+      win: win,
+      score: this.score, maxCombo: this.maxCombo, kills: this.kills,
+      missed: this.missed, elapsed: this.elapsed,
+      difficulty: this.difficulty.key, mode: this.mode
+    });
+  };
+
+  Engine.prototype.forceEnd = function (win) { this._gameOver(!!win); };
+
+  // 看广告复活：清空当前敌人，恢复血量，继续本局
+  Engine.prototype.revive = function () {
+    if (this.state !== 'result') return;
+    this.enemies = [];
+    this.bullets = [];
+    this.missed = 0;
+    this.combo = 0;
+    this.player.invincible = 2;
+    this.state = 'playing';
+    this._emit('state', { state: 'playing', revived: true });
+  };
+
+  // ---------- 渲染 ----------
+  Engine.prototype._draw = function () {
+    var ctx = this.ctx;
+    var dpr = global.devicePixelRatio || 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // 背景
+    var grad = ctx.createLinearGradient(0, 0, 0, this.canvas.height);
+    grad.addColorStop(0, '#0a0e27');
+    grad.addColorStop(0.6, '#111435');
+    grad.addColorStop(1, '#1a1040');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+    // 逻辑坐标系 + 震屏
+    var sx = this.shake ? rand(-this.shake, this.shake) : 0;
+    var sy = this.shake ? rand(-this.shake, this.shake) : 0;
+    ctx.setTransform(this.scale, 0, 0, this.scale,
+      this.offsetX + sx * this.scale * dpr, this.offsetY + sy * this.scale * dpr);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, this.W, this.H);
+    ctx.clip();
+
+    // 星空背景
+    this._drawStars(ctx);
+
+    // 实体
+    this.bullets.forEach(function (b) { b.draw(ctx); });
+    this.charBullets.forEach(function (b) { b.draw(ctx); });
+    this.enemies.forEach(function (e) { e.draw(ctx); });
+    this.lightnings.forEach(function (l) { l.draw(ctx); });
+    this.particles.forEach(function (p) { p.draw(ctx); });
+    this._drawPlayer(ctx);
+    this.floats.forEach(function (f) { f.draw(ctx); });
+
+    // 底线警示
+    var killY = this.H * T.killZoneRatio;
+    ctx.strokeStyle = 'rgba(248,113,113,' + (0.25 + Math.sin(this.time * 4) * 0.1) + ')';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 8]);
+    ctx.beginPath();
+    ctx.moveTo(0, killY);
+    ctx.lineTo(this.W, killY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.restore();
+
+    // 全屏闪光
+    if (this.flash > 0) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = clamp(this.flash, 0, 1) * 0.55;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+      ctx.globalAlpha = 1;
+    }
+  };
+
+  Engine.prototype._drawStars = function (ctx) {
+    var self = this;
+    this.stars.forEach(function (s) {
+      var y = (s.y + self.bgPhase * s.v) % self.H;
+      ctx.globalAlpha = 0.3 + s.s * 0.25;
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.arc(s.x, y, s.s, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  };
+
+  Engine.prototype._drawPlayer = function (ctx) {
+    var p = this.player;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    if (p.invincible > 0 && Math.floor(this.time * 12) % 2 === 0) ctx.globalAlpha = 0.4;
+    // 尾焰
+    var flame = 10 + Math.sin(this.time * 20) * 4;
+    ctx.fillStyle = '#f59e0b';
+    ctx.shadowColor = '#fb923c';
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.moveTo(-8, 12); ctx.lineTo(0, 12 + flame); ctx.lineTo(8, 12); ctx.closePath();
+    ctx.fill();
+    // 机身
+    ctx.fillStyle = '#e2e8f0';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.moveTo(0, -18); ctx.lineTo(16, 14); ctx.lineTo(0, 8); ctx.lineTo(-16, 14);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  };
+
+  TS.Engine = Engine;
+})(typeof window !== 'undefined' ? window : (typeof GameGlobal !== 'undefined' ? GameGlobal : this));

@@ -1,0 +1,11 @@
+# 字弹突击 - git 忽略规则
+# 测试产物与临时文件不入库
+测试/*.png
+测试/*.log
+*.pyc
+__pycache__/
+.DS_Store
+Thumbs.db
+
+# 本地调试存档（浏览器 localStorage 不在此目录，仅防误提交）
+*.tmp

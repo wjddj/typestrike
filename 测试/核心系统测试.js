@@ -1,0 +1,171 @@
+/**
+ * v2 核心系统测试：数值表、经济、宠物、成长、读音。
+ * 用固定 RNG 让概率路径可复现。运行：node 测试/核心系统测试.js
+ * 来源：2026-12-03 本次任务
+ */
+'use strict';
+const path = require('path');
+const vm = require('vm');
+const fs = require('fs');
+
+// 加载 core 文件到一个共享 sandbox（模拟浏览器 + GameGlobal）
+const sandbox = {
+  console, Math, JSON, Date, Object, Array, String, Number, Promise, Boolean,
+  setTimeout, clearTimeout,
+  performance: { now: () => Date.now() },
+  navigator: { userAgent: 'node' },
+  speechSynthesis: {
+    _last: null,
+    cancel() {},
+    speak(u) { this._last = { text: u.text, lang: u.lang }; }
+  },
+  SpeechSynthesisUtterance: function (t) { this.text = t; }
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+function load(f) {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'core', f), 'utf-8'), sandbox, { filename: f });
+}
+
+let pass = 0, fail = 0;
+function eq(name, got, want) {
+  if (JSON.stringify(got) === JSON.stringify(want)) { pass++; }
+  else { fail++; console.log('  FAIL ' + name + ': got ' + JSON.stringify(got) + ' want ' + JSON.stringify(want)); }
+}
+function ok(name, cond) {
+  if (cond) pass++; else { fail++; console.log('  FAIL ' + name); }
+}
+
+try {
+  ['data.js', 'economy.js', 'pet.js', 'growth.js', 'pronunciation.js'].forEach(load);
+  const TS = sandbox.TypeStrike;
+  const D = TS.data;
+  const Eco = TS.Economy, Pet = TS.Pet, G = TS.Growth;
+
+  // 固定 RNG 序列
+  function rngSeq(arr) { let i = 0; return () => arr[i++ % arr.length]; }
+  function rngConst(v) { return () => v; }
+
+  console.log('== 数值表 ==');
+  eq('品质 6 档', D.QUALITY.length, 6);
+  eq('白成长系数', D.QUALITY[0].grow, 1.0);
+  eq('神话成长系数', D.QUALITY[5].grow, 4.0);
+  eq('合成成功率表', D.SYNTHESIS, [0.80, 0.60, 0.40, 0.20, 0.05]);
+  eq('伤害公式 攻防相等打五折', D.damage(100, 100), 50);
+  ok('伤害公式 200vs100', Math.abs(D.damage(200, 100) - 133.33) < 0.01);
+  eq('加权随机 必选首项', D.weightedIndex([1, 0, 0], rngConst(0.01)), 0);
+  eq('加权随机 必选末项', D.weightedIndex([1, 1, 8], rngConst(0.99)), 2);
+
+  console.log('== 经济：体力 ==');
+  let p = {};
+  Eco.ensure(p);
+  eq('初始体力', p.stamina, 20);
+  // 模拟 15 分钟前
+  p.stamina = 0; p.staminaTs = Date.now() - 15 * 60 * 1000;
+  const rec = Eco.recover(p);
+  eq('15分钟回3体力', rec.gain, 3);
+  eq('恢复后体力', p.stamina, 3);
+  ok('体力不超上限', (() => { p.stamina = 19; Eco.addStamina(p, 10); return p.stamina === 20; })());
+  eq('广告次数上限', D.AD_DAILY.stamina, 5);
+  // 看广告受每天 5 次限制（体力满时也会因 stamina_full 拒绝，这里每次先把体力清掉模拟消耗）
+  p = {}; Eco.ensure(p);
+  for (let i = 0; i < 5; i++) { p.stamina = 0; Eco.watchStamina(p); }
+  eq('广告计数到5', p.adCounts.stamina, 5);
+  p.stamina = 0;
+  eq('第6次广告被拒', Eco.watchStamina(p).reason, 'ad_limit');
+
+  console.log('== 经济：签到 ==');
+  p = {}; Eco.ensure(p); p.achievements = {};
+  const s1 = Eco.signin(p, false);
+  eq('签到第1天', s1.day, 1);
+  eq('签到第1天金币', s1.coins, 100);
+  eq('签到体力', s1.stamina, 10);
+  eq('重复签到被拒', Eco.signin(p, false).reason, 'already');
+
+  console.log('== 经济：转盘 ==');
+  p = {}; Eco.ensure(p); p.coins = 10000; p.achievements = {};
+  const spin = Eco.spin(p, 10, rngSeq([0.1, 0.2, 0.3, 0.5, 0.7, 0.9, 0.05, 0.6, 0.8, 0.4, 0.25]));
+  ok('10连成功', spin.ok);
+  eq('10连扣费', spin.cost, 900);
+  eq('10连产出数量', spin.results.length, 10);
+  // 检查 10 连保底
+  const r2 = Eco.spin(p, 10, rngConst(0.999)); // 全落到最后一类 stamina
+  ok('10连保底有蓝品以上', r2.results.some(r =>
+    (r.kind === 'equipment' && r.quality >= 2) || (r.kind === 'egg' && r.tier !== 'common')));
+
+  console.log('== 宠物：孵化 ==');
+  p = {}; Pet.ensure(p);
+  Pet.addEgg(p, 'common');
+  eq('蛋入库', p.eggs.length, 1);
+  ok('蛋未熟', !Pet.eggReady(p, p.eggs[0]));
+  // 把开始时间推到 2 小时前
+  p.eggs[0].start = Date.now() - 2 * 3600 * 1000;
+  ok('蛋已熟', Pet.eggReady(p, p.eggs[0]));
+  const h = Pet.hatch(p, 0, rngConst(0.01)); // 白品
+  ok('孵化成功', h.ok);
+  eq('孵化出白品', h.quality, 0);
+  eq('宠物入库', p.pets.length, 1);
+  eq('白品1技能槽', p.pets[0].skills.length, 1);
+  eq('神话6技能槽', D.QUALITY[5].petSlots, 6);
+
+  console.log('== 宠物：合成 ==');
+  p = {}; Pet.ensure(p);
+  // 造两只白宠
+  p.pets.push({ id: 'a', q: 0, level: 1, exp: 0, points: 0, stats: {}, skills: [] });
+  p.pets.push({ id: 'b', q: 0, level: 1, exp: 0, points: 0, stats: {}, skills: [] });
+  const sOK = Pet.synth(p, 0, 1, rngConst(0.1)); // 0.1 < 0.8 成功
+  ok('白合成绿成功', sOK.success);
+  eq('合成后绿品', sOK.quality, 1);
+  eq('合成后宠物数', p.pets.length, 1);
+  // 失败路径（先清空，避免上一只绿宠干扰索引）
+  p.pets = [];
+  p.pets.push({ id: 'c', q: 0, level: 1, exp: 0, points: 0, stats: {}, skills: [] });
+  p.pets.push({ id: 'd', q: 0, level: 1, exp: 0, points: 0, stats: {}, skills: [] });
+  const sFail = Pet.synth(p, 0, 1, rngConst(0.99)); // 0.99 > 0.8 失败
+  ok('合成失败', !sFail.success);
+  eq('失败转食物', sFail.foodGain, 20); // 2 白 × 10
+  eq('宠物归零', p.pets.length, 0);
+
+  console.log('== 宠物：喂养/技能/出战 ==');
+  p = {}; Pet.ensure(p);
+  p.pets.push({ id: 'a', q: 0, level: 1, exp: 0, points: 0, alloc: {}, stats: {}, skills: ['p_atk'] });
+  p.food = 100;
+  const fd = Pet.feed(p, 0, 1);
+  ok('喂养加经验', fd.gain > 0);
+  ok('喂养扣食物', p.food === 99);
+  p.skillBooks = 2;
+  const rf = Pet.refreshSkill(p, 0, 0, rngConst(0.5));
+  ok('技能书刷新', rf.ok);
+  eq('刷新扣书', p.skillBooks, 1);
+  eq('出战槽初始1', Pet.activeSlots(1), 1);
+  eq('出战槽10级2', Pet.activeSlots(10), 2);
+  eq('出战槽30级3', Pet.activeSlots(30), 3);
+  ok('设置出战', Pet.setActive(p, 0, 0).ok);
+
+  console.log('== 成长 ==');
+  p = {}; G.ensure(p);
+  eq('初始等级', p.playerStats.level, 1);
+  const ge = G.gainExp(p, 200);
+  ok('加经验升级', ge.level > 1);
+  ok('升级给点', p.playerStats.points > 0);
+  const before = p.playerStats.final.atk;
+  const ap = G.allocPoint(p, 'atk');
+  ok('加点成功', ap.ok);
+  ok('攻击提升', p.playerStats.final.atk > before);
+
+  console.log('== 读音 ==');
+  const pro = new TS.Pronunciation();
+  ok('中文朗读', pro.speak('天'));
+  eq('中文语种', sandbox.speechSynthesis._last.lang, 'zh-CN');
+  pro.lastSpoken = '';
+  ok('英文朗读', pro.speak('A'));
+  eq('英文语种', sandbox.speechSynthesis._last.lang, 'en-US');
+
+} catch (e) {
+  fail++;
+  console.log('EXCEPTION: ' + e.message + '\n' + e.stack);
+}
+
+console.log('\n通过 ' + pass + ' / 失败 ' + fail);
+process.exit(fail ? 1 : 0);

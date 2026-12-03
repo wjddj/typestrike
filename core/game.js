@@ -1,0 +1,822 @@
+/**
+ * 字弹突击 - 游戏流程控制器
+ * 管理菜单/关卡选择/结算/每日任务/签到/广告调用，桥接引擎与平台层。
+ * 设计来源：文档/游戏策划案.md 第六节（留存）与第七节（广告）
+ */
+(function (global) {
+  'use strict';
+  var TS = global.TypeStrike || (global.TypeStrike = {});
+  var CFG = TS.config;
+
+  function GameApp(opts) {
+    this.platform = opts.platform;
+    this.root = opts.root;              // UI 挂载容器
+    this.canvas = opts.canvas;          // 游戏画布
+    this.storage = new TS.Storage('typestrike_', opts.storageBackend);
+    this.profile = this.storage.loadProfile();
+    // v2：初始化经济/成长/宠物存档结构，刷新体力
+    TS.Economy.ensure(this.profile);
+    TS.Growth.ensure(this.profile);
+    TS.Pet.ensure(this.profile);
+    TS.Economy.recover(this.profile);
+    this.storage.saveProfile(this.profile);
+    this.engine = new TS.Engine(this.canvas, { platform: this.platform });
+    this.fireMode = 'auto';             // 玩家选择的发射模式
+    this.currentLevel = null;
+    this.currentDifficulty = CFG.DIFFICULTY.easy;
+    this.pendingResult = null;
+    this._bindEngine();
+    this._syncEngineStats();
+  }
+
+  // 把角色最终属性 + 武器特效 + 出战宠同步给引擎
+  GameApp.prototype._syncEngineStats = function () {
+    var stats = this.profile.playerStats.final;
+    this.engine.charStats = stats;
+    this.engine.skillBooks = this.profile.skillBooks || 0;
+    // 取已装备武器/护甲/饰品的攻击特效
+    var fx = null;
+    var self = this;
+    (this.profile.equipped || []).forEach(function (id) {
+      (self.profile.equipment || []).forEach(function (eq) {
+        if (eq.id !== id || !eq.skill) return;
+        var sk = TS.data.EQUIPMENT.weaponSkills.filter(function (w) { return w.id === eq.skill; })[0];
+        if (sk) fx = { effect: sk.effect, color: sk.color, name: sk.name };
+      });
+    });
+    this.engine.weaponEffect = fx;
+  };
+
+  GameApp.prototype._bindEngine = function () {
+    var self = this;
+    this.engine.listeners = {
+      state: function (d) { self._onState(d); },
+      tick: function (d) { self._updateHUD(d); },
+      combo: function (d) { self._onCombo(d); },
+      score: function (d) { self._onScore(d); },
+      miss: function (d) { self._onMiss(d); },
+      candidates: function (d) { self._renderCandidates(d.candidates); },
+      firemode: function (d) { self._onFireMode(d); },
+      sequence: function (d) { self._onSequence(d); },
+      perfect: function (d) { self._toast('完美击杀！'); },
+      boss: function (d) { self._toast('BOSS 来袭！按顺序击中字符'); },
+      result: function (d) { self._onResult(d); }
+    };
+  };
+
+  // ---------- 显示切换 ----------
+  GameApp.prototype.showScreen = function (name) {
+    var screens = this.root.querySelectorAll('.ts-screen');
+    for (var i = 0; i < screens.length; i++) {
+      screens[i].classList.toggle('active', screens[i].dataset.screen === name);
+    }
+    if (name === 'menu') { TS.Economy.recover(this.profile); this._renderMenu(); }
+    if (name === 'levels') this._renderLevels();
+    if (name === 'daily') this._renderDaily();
+    if (name === 'tasks') this._renderTasks();
+    if (name === 'pets') this._renderPets();
+    if (name === 'spin') this._renderSpin();
+    if (name === 'gear') this._renderGear();
+    if (name === 'growth') this._renderGrowth();
+    this.platform.hideBanner && this.platform.hideBanner();
+  };
+
+  GameApp.prototype._onState = function (d) {
+    if (d.state === 'playing') {
+      this.showScreen('game');
+      this.platform.vibrate && this.platform.vibrate(10);
+    }
+  };
+
+  // ---------- 开始游戏 ----------
+  // v2：扣体力。返回 false 表示体力不足
+  GameApp.prototype._payStamina = function (type) {
+    var cost = TS.data.STAMINA.cost[type] || 0;
+    var r = TS.Economy.consume(this.profile, cost);
+    if (!r.ok) {
+      this._toast('体力不足，等 5 分钟恢复或看广告补充');
+      return false;
+    }
+    this.storage.saveProfile(this.profile);
+    return true;
+  };
+
+  GameApp.prototype.startLevel = function (chapterId, levelIndex, difficulty) {
+    if (!this._payStamina('level')) return;
+    this.currentLevel = { chapterId: chapterId, levelIndex: levelIndex };
+    this.currentDifficulty = difficulty;
+    var pool = CFG.getCharPool(chapterId, levelIndex);
+    this._syncEngineStats();
+    this.engine.start({
+      difficulty: difficulty,
+      charPool: pool,
+      mode: 'level',
+      fireMode: this.fireMode,
+      charStats: this.profile.playerStats.final
+    });
+    this._setLevelInfo(chapterId, levelIndex, difficulty);
+  };
+
+  GameApp.prototype.startDaily = function (difficulty) {
+    if (!this._payStamina('daily')) return;
+    difficulty = difficulty || CFG.DIFFICULTY.normal;
+    this.currentDifficulty = difficulty;
+    this.currentLevel = null;
+    this._syncEngineStats();
+    this.engine.start({
+      difficulty: difficulty,
+      charPool: CFG.getCharPool(7, 4),
+      mode: 'daily',
+      seed: CFG.dailySeed(),
+      fireMode: this.fireMode
+    });
+    this._setLevelInfo(0, 0, difficulty, '每日挑战 ' + CFG.dailySeed());
+  };
+
+  GameApp.prototype.startEndless = function () {
+    if (!this._payStamina('endless')) return;
+    this.currentDifficulty = CFG.DIFFICULTY.hard;
+    this.currentLevel = null;
+    this._syncEngineStats();
+    this.engine.start({
+      difficulty: CFG.DIFFICULTY.hard,
+      charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english),
+      mode: 'endless',
+      fireMode: this.fireMode
+    });
+    this._setLevelInfo(0, 0, CFG.DIFFICULTY.hard, '无尽模式');
+  };
+
+  // 切换发射模式（菜单和关卡内都可调用）
+  GameApp.prototype.setFireMode = function (mode) {
+    this.fireMode = mode;
+    this.engine.setFireMode(mode);
+    this._renderFireMode();
+  };
+  GameApp.prototype._onFireMode = function (d) {
+    this.fireMode = d.mode;
+    this._renderFireMode();
+  };
+  GameApp.prototype._renderFireMode = function () {
+    var el = this.root.querySelector('#ts-firemode');
+    if (el) {
+      el.textContent = this.fireMode === 'input' ? '输入发射' : '自动射击';
+      el.classList.toggle('input', this.fireMode === 'input');
+    }
+    // 同步菜单里的模式按钮高亮（无论从入口还是关卡内切换）
+    var self = this;
+    this.root.querySelectorAll('.ts-mode-btn').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.mode === self.fireMode);
+    });
+    var toggle = this.root.querySelector('#ts-mode-toggle');
+    if (toggle) toggle.textContent = this.fireMode === 'auto' ? '⇄ 切输入' : '⇄ 切自动';
+  };
+  GameApp.prototype._onSequence = function (d) {
+    var el = this.root.querySelector('#ts-sequence');
+    if (!el) return;
+    el.textContent = '序列 ' + d.progress + '/' + d.total + ' · 按顺序打';
+    el.style.display = '';
+    clearTimeout(this._seqTimer);
+    this._seqTimer = setTimeout(function () { el.style.display = 'none'; }, 2000);
+  };
+
+  // ---------- 引擎事件 ----------
+  GameApp.prototype._updateHUD = function (d) {
+    var el = this.root.querySelector('#ts-score');
+    if (el) el.textContent = d.score;
+    var cb = this.root.querySelector('#ts-combo');
+    if (cb) {
+      cb.textContent = d.combo > 1 ? ('COMBO ×' + d.combo) : '';
+      cb.classList.toggle('hot', d.combo >= CFG.TUNING.comboThreshold);
+    }
+    var miss = this.root.querySelector('#ts-miss');
+    if (miss) {
+      var left = Math.max(0, d.maxMiss - d.missed);
+      miss.textContent = '容错 ' + left;
+      miss.classList.toggle('danger', left <= 1);
+    }
+  };
+
+  GameApp.prototype._onCombo = function () { /* HUD 已在 tick 处理 */ };
+  GameApp.prototype._onScore = function () { /* 音效在引擎处理 */ };
+  GameApp.prototype._onMiss = function () { /* HUD 已在 tick 处理 */ };
+
+  GameApp.prototype._renderCandidates = function (candidates) {
+    var box = this.root.querySelector('#ts-candidates');
+    if (!box) return;
+    // 只在移动端候选按钮区渲染
+    if (!this.platform.isMobile) { box.innerHTML = ''; return; }
+    var self = this;
+    box.innerHTML = '';
+    candidates.slice(0, 12).forEach(function (ch) {
+      var b = document.createElement('button');
+      b.className = 'ts-cand';
+      b.textContent = ch;
+      b.addEventListener('click', function () { self.engine.typeChar(ch); });
+      box.appendChild(b);
+    });
+  };
+
+  GameApp.prototype._setLevelInfo = function (chapterId, levelIndex, difficulty, title) {
+    var el = this.root.querySelector('#ts-levelinfo');
+    if (!el) return;
+    if (title) { el.textContent = title; return; }
+    var ch = CFG.CHAPTERS[chapterId - 1];
+    el.textContent = '第' + chapterId + '章 ' + ch.name + ' · 第' + (levelIndex + 1) + '关 · ' + difficulty.label;
+  };
+
+  // ---------- 结算 ----------
+  GameApp.prototype._onResult = function (d) {
+    this.pendingResult = d;
+    var self = this;
+    var p = this.profile;
+    p.totalGames++;
+    p.totalKills += d.kills;
+    if (d.score > p.bestScore) p.bestScore = d.score;
+    if (d.maxCombo > p.bestCombo) p.bestCombo = d.maxCombo;
+    if (d.mode === 'daily') {
+      var today = String(CFG.dailySeed());
+      if (p.dailyDate !== today) { p.dailyDate = today; p.dailyBest = 0; }
+      if (d.score > p.dailyBest) p.dailyBest = d.score;
+    }
+    // 每日任务进度
+    p.tasks = p.tasks || {};
+    p.tasks.kills = (p.tasks.kills || 0) + d.kills;
+    p.tasks.combo = Math.max(p.tasks.combo || 0, d.maxCombo);
+    if (d.difficulty === 'hard') p.tasks.hard = (p.tasks.hard || 0) + 1;
+    if (d.mode === 'daily') p.tasks.daily = (p.tasks.daily || 0) + 1;
+    // 星星（通关才给）
+    if (d.win && this.currentLevel) {
+      var key = this.currentLevel.chapterId + '-' + this.currentLevel.levelIndex;
+      var stars = d.missed === 0 ? 3 : (d.missed <= 1 ? 2 : 1);
+      p.stars[key] = Math.max(p.stars[key] || 0, stars);
+    }
+    // v2：结算金币 + 经验（胜利才有经验，失败给少量）
+    var isFirstClear = d.win && this.currentLevel && !p.achievements['clear_' + this.currentLevel.chapterId + '_' + this.currentLevel.levelIndex];
+    var coinReward = TS.data.GROWTH && d.win
+      ? ({ easy: 30, normal: 60, hard: 120 }[d.difficulty] || 30) + d.kills * 2 + (d.kind === 'boss' ? 50 : 0)
+      : Math.floor(d.kills);
+    if (isFirstClear) coinReward *= 2;
+    // 胜利翻倍卡：自动消耗一张
+    if (d.win && p.doubleCards > 0) { coinReward *= 2; p.doubleCards--; this._toast('胜利翻倍卡生效！'); }
+    TS.Economy.addCoins(p, coinReward);
+    var expReward = d.win ? (TS.data.GROWTH.expReward[d.difficulty] || 20) + d.kills : Math.floor(d.kills / 2);
+    var lv = TS.Growth.gainExp(p, expReward);
+    this._lastReward = { coins: coinReward, exp: expReward, leveled: lv.leveled };
+    if (isFirstClear && this.currentLevel) {
+      p.achievements['clear_' + this.currentLevel.chapterId + '_' + this.currentLevel.levelIndex] = true;
+    }
+    this.storage.saveProfile(p);
+
+    var panel = this.root.querySelector('#ts-result');
+    if (!panel) return;
+    panel.classList.add('active');
+    var title = panel.querySelector('.ts-result-title');
+    title.textContent = d.win ? '任务完成！' : '任务失败';
+    title.style.color = d.win ? '#4ade80' : '#f87171';
+    panel.querySelector('.ts-result-score').textContent = d.score;
+    var rewardLine = this._lastReward
+      ? ' · 金币 +' + this._lastReward.coins + ' · 经验 +' + this._lastReward.exp
+        + (this._lastReward.leveled ? ' · 升级×' + this._lastReward.leveled : '')
+      : '';
+    panel.querySelector('.ts-result-detail').textContent =
+      '最高连击 ' + d.maxCombo + ' · 击杀 ' + d.kills + ' · 用时 ' + Math.round(d.elapsed) + '秒' + rewardLine;
+    var starBox = panel.querySelector('.ts-result-stars');
+    starBox.textContent = d.win ? ('★'.repeat(this._lastStars(d)) + '☆'.repeat(3 - this._lastStars(d))) : '';
+
+    // 复活按钮：仅失败 + 非简单模式 + 未复活过
+    var reviveBtn = panel.querySelector('#ts-revive');
+    reviveBtn.style.display = (!d.win && d.difficulty !== 'easy') ? '' : 'none';
+    this.platform.showBanner && this.platform.showBanner(TS.Platform.adId('banner', this.platform.name));
+  };
+
+  GameApp.prototype._lastStars = function (d) {
+    if (d.missed === 0) return 3;
+    if (d.missed <= 1) return 2;
+    return 1;
+  };
+
+  // ---------- 广告：结算翻倍 / 复活 ----------
+  GameApp.prototype.watchDouble = function () {
+    var self = this;
+    if (!this.pendingResult) return;
+    TS.Platform.adId('double', this.platform.name);
+    this.platform.showRewarded(TS.Platform.adId('double', this.platform.name), '结算翻倍')
+      .then(function (ok) {
+        if (!ok) return;
+        var r = self.pendingResult;
+        var bonus = r.score;
+        r.score *= 2;
+        self.profile.bestScore = Math.max(self.profile.bestScore, r.score);
+        self.storage.saveProfile(self.profile);
+        self.root.querySelector('.ts-result-score').textContent = r.score;
+        self._toast('翻倍成功！+' + bonus);
+      });
+  };
+
+  GameApp.prototype.watchRevive = function () {
+    var self = this;
+    this.platform.showRewarded(TS.Platform.adId('revive', this.platform.name), '复活')
+      .then(function (ok) {
+        if (!ok) return;
+        self.root.querySelector('#ts-result').classList.remove('active');
+        self.engine.revive();
+        self._toast('复活成功，继续战斗！');
+      });
+  };
+
+  GameApp.prototype.backToMenu = function () {
+    this.engine.stop();
+    var r = this.pendingResult;
+    if (r) {
+      // 每 3 局最多 1 次插屏，避免打扰
+      this.profile.totalGames = (this.profile.totalGames || 0);
+      if (this.profile.totalGames % 3 === 0) {
+        this.platform.showInterstitial && this.platform.showInterstitial(TS.Platform.adId('interstitial', this.platform.name));
+      }
+    }
+    this.pendingResult = null;
+    this.root.querySelector('#ts-result').classList.remove('active');
+    this.showScreen('menu');
+  };
+
+  GameApp.prototype.retry = function () {
+    this.root.querySelector('#ts-result').classList.remove('active');
+    if (!this.pendingResult) return;
+    var r = this.pendingResult;
+    this.pendingResult = null;
+    if (r.mode === 'daily') this.startDaily(this.currentDifficulty);
+    else if (r.mode === 'endless') this.startEndless();
+    else if (this.currentLevel) this.startLevel(this.currentLevel.chapterId, this.currentLevel.levelIndex, this.currentDifficulty);
+  };
+
+  // ---------- 菜单渲染 ----------
+  GameApp.prototype._renderMenu = function () {
+    var self = this;
+    var p = this.profile;
+    var best = this.root.querySelector('#ts-best');
+    if (best) best.textContent = p.bestScore || 0;
+    var coin = this.root.querySelector('#ts-coins');
+    if (coin) coin.textContent = p.coins || 0;
+    // v2：体力显示 + 倒计时
+    var st = this.root.querySelector('#ts-stamina');
+    if (st) {
+      st.textContent = p.stamina + '/' + TS.Economy.staminaMax(p);
+      clearInterval(this._staminaTimer);
+      this._staminaTimer = setInterval(function () {
+        var r = TS.Economy.recover(self.profile);
+        var el = self.root.querySelector('#ts-stamina');
+        if (el) el.textContent = self.profile.stamina + '/' + TS.Economy.staminaMax(self.profile);
+        if (r.gain > 0) self.storage.saveProfile(self.profile);
+      }, 1000);
+    }
+    var lv = this.root.querySelector('#ts-level');
+    if (lv) lv.textContent = 'Lv.' + p.playerStats.level;
+    // 签到状态
+    var today = String(CFG.dailySeed());
+    var signBtn = this.root.querySelector('#ts-signin');
+    if (signBtn) {
+      var signed = p.achievements && p.achievements['sign_' + today];
+      signBtn.textContent = signed ? '今日已签到 ✓' : '每日签到';
+      signBtn.disabled = !!signed;
+    }
+    this._renderFireMode();
+  };
+
+  // 看广告加体力
+  GameApp.prototype.watchStamina = function () {
+    var self = this;
+    // 广告是否看完由平台决定；次数与体力检查在看完后做
+    this.platform.showRewarded(TS.Platform.adId('stamina', this.platform.name), '补充体力')
+      .then(function (ok) {
+        if (!ok) return;
+        var r = TS.Economy.watchStamina(self.profile);
+        if (!r.ok) { self._toast(r.reason === 'ad_limit' ? '今日看广告次数已用完' : '体力已满'); return; }
+        self.storage.saveProfile(self.profile);
+        self._toast('体力 +' + r.gain + '（当前 ' + r.stamina + '）');
+        self._renderMenu();
+      });
+  };
+
+  // 失败返还体力（每天 1 次）
+  GameApp.prototype.watchRefund = function () {
+    var self = this;
+    if (!TS.Economy.adAvailable(this.profile, 'refund')) { this._toast('今日返实体力次数已用完'); return; }
+    this.platform.showRewarded(TS.Platform.adId('refund', this.platform.name), '返还体力')
+      .then(function (ok) {
+        if (!ok) return;
+        TS.Economy.adMark(self.profile, 'refund');
+        var cost = TS.data.STAMINA.cost[self.pendingResult && self.pendingResult.mode === 'daily' ? 'daily' : 'level'];
+        TS.Economy.addStamina(self.profile, cost);
+        self.storage.saveProfile(self.profile);
+        self._toast('已返还 ' + cost + ' 体力');
+      });
+  };
+
+  GameApp.prototype._renderLevels = function () {
+    var self = this;
+    var p = this.profile;
+    var box = this.root.querySelector('#ts-level-list');
+    if (!box) return;
+    box.innerHTML = '';
+    CFG.CHAPTERS.forEach(function (ch) {
+      var card = document.createElement('div');
+      card.className = 'ts-chapter';
+      card.style.setProperty('--ch-color', ch.color);
+      var unlocked = self._chapterUnlocked(ch.id);
+      card.innerHTML =
+        '<div class="ts-chapter-head"><span class="ts-chapter-name">第' + ch.id + '章 ' + ch.name + '</span>' +
+        '<span class="ts-chapter-stars">' + self._chapterStars(ch.id) + '/15 ★</span></div>' +
+        '<div class="ts-chapter-desc">' + ch.desc + (unlocked ? '' : ' · 需前一章满 6 星') + '</div>';
+      var levels = document.createElement('div');
+      levels.className = 'ts-levels';
+      for (var i = 0; i < CFG.LEVELS_PER_CHAPTER; i++) {
+        (function (idx) {
+          var btn = document.createElement('button');
+          var key = ch.id + '-' + idx;
+          var st = p.stars[key] || 0;
+          btn.className = 'ts-level';
+          btn.innerHTML = '<span>' + (idx + 1) + '</span><small>' + (st ? '★'.repeat(st) : '·') + '</small>';
+          btn.disabled = !unlocked;
+          btn.addEventListener('click', function () { self._openDifficulties(ch.id, idx); });
+          levels.appendChild(btn);
+        })(i);
+      }
+      card.appendChild(levels);
+      box.appendChild(card);
+    });
+  };
+
+  GameApp.prototype._chapterUnlocked = function (id) {
+    if (id === 1) return true;
+    var prev = this.profile.stars || {};
+    var sum = 0;
+    for (var i = 0; i < CFG.LEVELS_PER_CHAPTER; i++) sum += (prev[(id - 1) + '-' + i] || 0);
+    return sum >= 6;
+  };
+
+  GameApp.prototype._chapterStars = function (id) {
+    var s = this.profile.stars || {};
+    var sum = 0;
+    for (var i = 0; i < CFG.LEVELS_PER_CHAPTER; i++) sum += (s[id + '-' + i] || 0);
+    return sum;
+  };
+
+  GameApp.prototype._openDifficulties = function (chapterId, levelIndex) {
+    var self = this;
+    var modal = this.root.querySelector('#ts-difficulty');
+    modal.classList.add('active');
+    modal.querySelectorAll('.ts-diff-btn').forEach(function (btn) {
+      btn.onclick = function () {
+        var key = btn.dataset.diff;
+        modal.classList.remove('active');
+        self.startLevel(chapterId, levelIndex, CFG.DIFFICULTY[key]);
+      };
+    });
+  };
+
+  GameApp.prototype._renderDaily = function () {
+    var box = this.root.querySelector('#ts-daily-info');
+    if (!box) return;
+    var p = this.profile;
+    var today = String(CFG.dailySeed());
+    var done = p.dailyDate === today;
+    box.innerHTML =
+      '<div class="ts-daily-card"><h3>每日挑战 · ' + today + '</h3>' +
+      '<p>每天一套固定题目，全玩家相同。错过今天就没了。</p>' +
+      '<p>你的今日最佳：<b>' + (done ? p.dailyBest : 0) + '</b></p>' +
+      '<div class="ts-daily-diffs">' +
+      '<button class="ts-diff-btn" data-diff="easy">简单</button>' +
+      '<button class="ts-diff-btn" data-diff="normal">一般</button>' +
+      '<button class="ts-diff-btn" data-diff="hard">困难</button>' +
+      '</div></div>';
+    var self = this;
+    box.querySelectorAll('.ts-diff-btn').forEach(function (btn) {
+      btn.onclick = function () { self.startDaily(CFG.DIFFICULTY[btn.dataset.diff]); };
+    });
+  };
+
+  GameApp.prototype._renderTasks = function () {
+    var box = this.root.querySelector('#ts-task-list');
+    if (!box) return;
+    var p = this.profile;
+    var t = p.tasks || {};
+    var tasks = [
+      { key: 'kills', name: '击杀 50 个字符', cur: t.kills || 0, target: 50 },
+      { key: 'combo', name: '达成 15 连击', cur: t.combo || 0, target: 15 },
+      { key: 'hard', name: '完成 1 次困难模式', cur: t.hard || 0, target: 1 },
+      { key: 'daily', name: '完成 1 次每日挑战', cur: t.daily || 0, target: 1 }
+    ];
+    var self = this;
+    box.innerHTML = '';
+    tasks.forEach(function (task) {
+      var done = task.cur >= task.target;
+      var claimed = (p.achievements['task_' + task.key + '_' + CFG.dailySeed()]);
+      var div = document.createElement('div');
+      div.className = 'ts-task' + (done ? ' done' : '');
+      div.innerHTML = '<span>' + task.name + '</span><span>' + Math.min(task.cur, task.target) + '/' + task.target + '</span>';
+      if (done && !claimed) {
+        var btn = document.createElement('button');
+        btn.textContent = '领取';
+        btn.className = 'ts-claim';
+        btn.onclick = function () {
+          self.platform.showRewarded(TS.Platform.adId('reward', self.platform.name), '任务领奖翻倍')
+            .then(function (ok) {
+              var reward = ok ? 200 : 100;
+              self.profile.coins += reward;
+              self.profile.achievements['task_' + task.key + '_' + CFG.dailySeed()] = true;
+              self.storage.saveProfile(self.profile);
+              self._toast('获得 ' + reward + ' 金币' + (ok ? '（翻倍）' : ''));
+              self._renderTasks();
+            });
+        };
+        div.appendChild(btn);
+      } else if (claimed) {
+        div.innerHTML += '<span class="ts-claimed">已领</span>';
+      }
+      box.appendChild(div);
+    });
+  };
+
+  GameApp.prototype.doSignin = function () {
+    var self = this;
+    var p = this.profile;
+    var today = String(CFG.dailySeed());
+    if (p.achievements && p.achievements['sign_' + today]) {
+      this._toast('今日已签到');
+      return;
+    }
+    this.platform.showRewarded(TS.Platform.adId('reward', self.platform.name), '签到翻倍')
+      .then(function (ok) {
+        var r = TS.Economy.signin(p, ok);
+        if (!r.ok) { self._toast('今日已签到'); return; }
+        self.storage.saveProfile(p);
+        var itemTxt = r.items.length ? ' + ' + r.items.join(', ') : '';
+        self._toast('签到第' + r.day + '天 · +' + r.coins + '金币 +' + r.stamina + '体力' + itemTxt);
+        self._renderMenu();
+      });
+  };
+
+  // ---------- v2：宠物页 ----------
+  GameApp.prototype._renderPets = function () {
+    var box = this.root.querySelector('#ts-pet-list');
+    if (!box) return;
+    var p = this.profile;
+    var self = this;
+    TS.Economy.recover(p);
+    var html = '';
+    html += '<div class="ts-pet-head">食物 <b>' + p.food + '</b> · 技能书 <b>' + (p.skillBooks || 0) + '</b> · 蛋 <b>' + p.eggs.length + '</b></div>';
+
+    // 蛋区
+    if (p.eggs.length) {
+      html += '<h4>孵化中的蛋</h4>';
+      p.eggs.forEach(function (egg, i) {
+        var ready = TS.Pet.eggReady(p, egg);
+        var remain = TS.Pet.eggRemainMs(p, egg);
+        var txt = ready ? '可孵化' : Math.ceil(remain / 60000) + ' 分钟';
+        html += '<div class="ts-egg"><span>' + TS.data.EGGS[egg.tier].name + '</span>' +
+          '<span>' + txt + '</span>' +
+          (ready ? '<button data-act="hatch" data-i="' + i + '">孵化</button>'
+                 : '<button data-act="speed" data-i="' + i + '">看广告加速</button>') + '</div>';
+      });
+    }
+
+    // 宠物区
+    html += '<h4>我的宠物 (' + p.pets.length + ')</h4>';
+    if (!p.pets.length) html += '<div class="ts-empty">还没有宠物，去转盘点抽宠物蛋吧</div>';
+    p.pets.forEach(function (pet, i) {
+      var q = TS.data.QUALITY[pet.q];
+      var active = (p.activePets || []).indexOf(pet.id) >= 0 ? '出战中' : '';
+      html += '<div class="ts-pet" style="border-color:' + q.color + '">' +
+        '<div class="ts-pet-title" style="color:' + q.color + '">' + q.name + '宠 Lv.' + pet.level +
+        ' <small>' + active + '</small></div>' +
+        '<div class="ts-pet-stats">攻' + pet.stats.atk + ' 防' + pet.stats.def + ' 血' + pet.stats.hp +
+        ' 暴' + Math.round(pet.stats.crit * 100) + '% 技' + pet.stats.skill + '</div>' +
+        '<div class="ts-pet-skills">' + pet.skills.map(function (s) {
+          return TS.data.SKILL_BY_ID[s] ? TS.data.SKILL_BY_ID[s].name : s;
+        }).join(' · ') + '</div>' +
+        (pet.points > 0 ? '<div class="ts-pet-tip">待分配属性点 ' + pet.points + '</div>' : '') +
+        '<div class="ts-pet-acts">' +
+        '<button data-act="feed" data-i="' + i + '">喂食</button>' +
+        '<button data-act="petpoint" data-i="' + i + '">加点</button>' +
+        '<button data-act="skill" data-i="' + i + '">刷技能</button>' +
+        '<button data-act="active" data-i="' + i + '">出战</button>' +
+        '<button data-act="synth" data-i="' + i + '">合成</button>' +
+        '</div></div>';
+    });
+    box.innerHTML = html;
+
+    box.querySelectorAll('button[data-act]').forEach(function (btn) {
+      btn.onclick = function () { self._petAction(btn.dataset.act, parseInt(btn.dataset.i, 10)); };
+    });
+  };
+
+  GameApp.prototype._petAction = function (act, i) {
+    var self = this;
+    var p = this.profile;
+    if (act === 'hatch') {
+      var r = TS.Pet.hatch(p, i);
+      if (!r.ok) { this._toast('孵化失败'); return; }
+      this._toast('孵出 ' + TS.data.QUALITY[r.quality].name + ' 宠物！');
+      TS.Growth.recalc(p);
+    } else if (act === 'speed') {
+      this.platform.showRewarded(TS.Platform.adId('hatch', this.platform.name), '孵化加速')
+        .then(function (ok) {
+          if (!ok) return;
+          if (!TS.Economy.adAvailable(p, 'hatch')) { self._toast('今日加速次数已用完'); return; }
+          TS.Economy.adMark(p, 'hatch');
+          var rr = TS.Pet.hatchSpeedup(p, i);
+          if (rr.ok) self._toast('孵化加速 ' + Math.round(rr.cutMs / 60000) + ' 分钟');
+          self.storage.saveProfile(p);
+          self._renderPets();
+        });
+      return;
+    } else if (act === 'feed') {
+      var rf = TS.Pet.feed(p, i, 1);
+      this._toast(rf.ok ? ('喂食成功' + (rf.leveled ? '，升级到 Lv.' + rf.level : '')) : '食物不足');
+    } else if (act === 'petpoint') {
+      var pet = p.pets[i];
+      if (!pet || !(pet.points > 0)) { this._toast('没有可分配属性点'); return; }
+      this._toast('给宠物 ' + this._pickStat(p, function (s) { return TS.Pet.allocPoint(p, i, s); }));
+    } else if (act === 'skill') {
+      var rs = TS.Pet.refreshSkill(p, i);
+      this._toast(rs.ok ? ('刷出技能：' + rs.skill.name) : '技能书不足');
+    } else if (act === 'active') {
+      var ra = TS.Pet.setActive(p, i, 0);
+      this._toast(ra.ok ? '已出战' : '出战槽未解锁');
+      TS.Growth.recalc(p);
+    } else if (act === 'synth') {
+      this._toast('请在合成界面选择两只同品质宠物');
+      this._openSynth(i);
+      return;
+    }
+    this.storage.saveProfile(p);
+    this._syncEngineStats();
+    this._renderPets();
+  };
+
+  // 简单的属性选择弹窗（用 prompt 保持零依赖，PC 端适用）
+  GameApp.prototype._pickStat = function (p, apply) {
+    var stats = ['atk', 'def', 'hp', 'crit', 'skill'];
+    var names = { atk: '攻击', def: '防御', hp: '生命', crit: '暴击', skill: '技能' };
+    var choice = global.prompt ? global.prompt('加哪个属性？（atk攻击/def防御/hp生命/crit暴击/skill技能）', 'atk') : 'atk';
+    if (stats.indexOf(choice) < 0) choice = 'atk';
+    var r = apply(choice);
+    return r.ok ? names[choice] : '加点失败';
+  };
+
+  GameApp.prototype._openSynth = function (i) {
+    var self = this;
+    var p = this.profile;
+    var petA = p.pets[i];
+    if (!petA) return;
+    var candidates = p.pets.map(function (pet, idx) {
+      return { pet: pet, idx: idx };
+    }).filter(function (x) { return x.idx !== i && x.pet.q === petA.q; });
+    if (!candidates.length) { this._toast('没有同品质宠物可合成'); return; }
+    // 取第一只同品质作为材料（PC prompt 选择简化）
+    var b = candidates[0];
+    var r = TS.Pet.synth(p, i, b.idx, Math.random);
+    if (!r.ok) { this._toast('合成失败：' + r.reason); return; }
+    if (r.success) this._toast('合成成功！获得 ' + TS.data.QUALITY[r.quality].name + ' 宠物');
+    else this._toast('合成失败，转化为食物 +' + r.foodGain);
+    TS.Growth.recalc(p);
+    this.storage.saveProfile(p);
+    this._syncEngineStats();
+    this._renderPets();
+  };
+
+  // ---------- v2：转盘页 ----------
+  GameApp.prototype._renderSpin = function () {
+    var box = this.root.querySelector('#ts-spin-info');
+    if (!box) return;
+    var p = this.profile;
+    box.innerHTML =
+      '<div class="ts-spin-card"><h3>幸运转盘</h3>' +
+      '<p>当前金币 <b>' + p.coins + '</b> · 单抽 100 · 十连 900（省100）</p>' +
+      '<p>奖池：装备40% · 宠物蛋25% · 胜利翻倍卡15% · 金币袋15% · 体力5%</p>' +
+      '<p class="ts-pity">保底：10连必出蓝品以上 · 50抽未出金第51抽必出金</p>' +
+      '<p>翻倍卡持有 <b>' + (p.doubleCards || 0) + '</b> 张（胜利的金币自动×2）</p>' +
+      '<div class="ts-spin-btns">' +
+      '<button class="ts-btn primary" id="ts-spin1">单抽 · 100金币</button>' +
+      '<button class="ts-btn gold" id="ts-spin10">十连抽 · 900金币</button>' +
+      '<button class="ts-btn" id="ts-spin-ad">看广告 · 免费单抽（每天1次）</button>' +
+      '</div><div id="ts-spin-result"></div></div>';
+    var self = this;
+    document.getElementById('ts-spin1').onclick = function () { self._doSpin(1); };
+    document.getElementById('ts-spin10').onclick = function () { self._doSpin(10); };
+    document.getElementById('ts-spin-ad').onclick = function () {
+      self.platform.showRewarded(TS.Platform.adId('spin', self.platform.name), '免费单抽')
+        .then(function (ok) {
+          if (!ok) return;
+          if (!TS.Economy.adAvailable(p, 'spin')) { self._toast('今日免费抽已用完'); return; }
+          TS.Economy.adMark(p, 'spin');
+          self._doSpin(1, true);
+        });
+    };
+  };
+
+  GameApp.prototype._doSpin = function (n, free) {
+    var self = this;
+    var p = this.profile;
+    // 免费单抽：临时加 100 金币再抽，等价于不扣
+    if (free) p.coins += 100;
+    var r = TS.Economy.spin(p, n);
+    if (!r.ok) { this._toast('金币不足'); if (free) p.coins -= 100; return; }
+    var box = this.root.querySelector('#ts-spin-result');
+    if (box) {
+      var lines = r.results.map(function (x) {
+        if (x.kind === 'equipment') return TS.data.QUALITY[x.quality].name + TS.data.EQUIPMENT.partName[x.part];
+        if (x.kind === 'egg') return TS.data.EGGS[x.tier].name;
+        if (x.kind === 'doubleCard') return '胜利翻倍卡';
+        if (x.kind === 'coins') return '金币+' + x.amount;
+        if (x.kind === 'stamina') return '体力+' + x.amount;
+        return x.kind;
+      });
+      box.innerHTML = '<div class="ts-spin-draws">' + lines.map(function (l) { return '<span>' + l + '</span>'; }).join('') + '</div>';
+    }
+    this.storage.saveProfile(p);
+    this._syncEngineStats();
+    this._toast('抽奖完成！');
+    this._renderSpin();
+  };
+
+  // ---------- v2：装备页 ----------
+  GameApp.prototype._renderGear = function () {
+    var box = this.root.querySelector('#ts-gear-list');
+    if (!box) return;
+    var p = this.profile;
+    var self = this;
+    if (!p.equipment.length) { box.innerHTML = '<div class="ts-empty">还没有装备，去转盘抽吧</div>'; return; }
+    var html = '';
+    p.equipment.forEach(function (eq, i) {
+      var q = TS.data.QUALITY[eq.q];
+      var equipped = (p.equipped || []).indexOf(eq.id) >= 0;
+      var skillName = eq.skill ? (self._skillName(eq.skill) || eq.skill) : '无技能';
+      html += '<div class="ts-gear" style="border-color:' + q.color + '">' +
+        '<div style="color:' + q.color + '">' + q.name + TS.data.EQUIPMENT.partName[eq.part] +
+        ' Lv.' + eq.level + (equipped ? ' [已装备]' : '') + '</div>' +
+        '<div class="ts-gear-stats">攻+' + eq.atk + ' 防+' + eq.def + ' 血+' + eq.hp +
+        ' 暴+' + Math.round(eq.crit * 100) + '% 技+' + eq.skillPower + '</div>' +
+        '<div class="ts-gear-skill">技能：' + skillName + '</div>' +
+        '<button data-eq="' + eq.id + '">' + (equipped ? '卸下' : '装备') + '</button></div>';
+    });
+    box.innerHTML = html;
+    box.querySelectorAll('button[data-eq]').forEach(function (btn) {
+      btn.onclick = function () {
+        TS.Growth.equip(p, btn.dataset.eq);
+        TS.Growth.recalc(p);
+        self.storage.saveProfile(p);
+        self._syncEngineStats();
+        self._renderGear();
+        self._toast('装备已更新');
+      };
+    });
+  };
+  GameApp.prototype._skillName = function (id) {
+    var all = TS.data.EQUIPMENT.weaponSkills.concat(TS.data.EQUIPMENT.armorSkills, TS.data.EQUIPMENT.trinketSkills);
+    var found = all.filter(function (s) { return s.id === id; })[0];
+    return found ? found.name : null;
+  };
+
+  // ---------- v2：成长页 ----------
+  GameApp.prototype._renderGrowth = function () {
+    var box = this.root.querySelector('#ts-growth-info');
+    if (!box) return;
+    var p = this.profile;
+    var s = p.playerStats;
+    var f = s.final;
+    box.innerHTML =
+      '<div class="ts-growth-card"><h3>角色成长 Lv.' + s.level + '</h3>' +
+      '<p>经验 ' + s.exp + '/' + TS.data.GROWTH.expFor(s.level) + ' · 可分配属性点 <b>' + s.points + '</b></p>' +
+      '<div class="ts-growth-stats">攻击 ' + f.atk + ' · 防御 ' + f.def + ' · 生命 ' + f.hp +
+      ' · 暴击 ' + Math.round(f.crit * 100) + '% · 技能强度 ' + f.skill + '</div>' +
+      '<p class="ts-pity">每级给 3 点 · 攻击+2 / 防御+2 / 生命+10 / 暴击+0.5% / 技能+1%</p>' +
+      '<div class="ts-growth-btns">' +
+      '<button data-stat="atk">攻击 +</button><button data-stat="def">防御 +</button>' +
+      '<button data-stat="hp">生命 +</button><button data-stat="crit">暴击 +</button>' +
+      '<button data-stat="skill">技能 +</button></div></div>';
+    var self = this;
+    box.querySelectorAll('button[data-stat]').forEach(function (btn) {
+      btn.onclick = function () {
+        var r = TS.Growth.allocPoint(p, btn.dataset.stat);
+        if (!r.ok) { self._toast('没有可分配属性点'); return; }
+        self.storage.saveProfile(p);
+        self._syncEngineStats();
+        self._renderGrowth();
+        self._toast('属性已提升');
+      };
+    });
+  };
+
+  GameApp.prototype._toast = function (msg) {
+    var box = this.root.querySelector('#ts-toast');
+    if (!box) return;
+    box.textContent = msg;
+    box.classList.add('show');
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(function () { box.classList.remove('show'); }, 2200);
+  };
+
+  TS.GameApp = GameApp;
+})(typeof window !== 'undefined' ? window : (typeof GameGlobal !== 'undefined' ? GameGlobal : this));

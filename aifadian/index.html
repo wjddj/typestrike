@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>字弹突击 - 支持作者</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Microsoft YaHei", sans-serif;
+    background: radial-gradient(ellipse at top, #1a1a4a, #0a0e27 70%);
+    color:#e2e8f0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+  .card { max-width:460px; width:100%; background:rgba(18,22,52,0.92);
+    border:1px solid rgba(56,189,248,0.25); border-radius:20px; padding:32px; text-align:center;
+    box-shadow:0 0 50px rgba(34,211,238,0.15); }
+  h1 { margin:0 0 6px; font-size:30px;
+    background:linear-gradient(135deg,#22d3ee,#e879f9,#fbbf24);
+    -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+  .sub { color:#94a3b8; font-size:13px; margin-bottom:24px; }
+  .tier { display:flex; align-items:center; gap:14px; text-align:left;
+    border:1px solid rgba(56,189,248,0.2); border-radius:12px; padding:16px; margin-bottom:12px; }
+  .tier .price { font-size:22px; font-weight:800; color:#fbbf24; white-space:nowrap; }
+  .tier .desc { font-size:13px; color:#cbd5e1; }
+  .tier .desc b { display:block; color:#fff; font-size:15px; margin-bottom:3px; }
+  .btn { display:block; width:100%; margin-top:20px; padding:15px; border-radius:12px;
+    background:linear-gradient(135deg,#0891b2,#7c3aed); color:#fff; text-decoration:none;
+    font-weight:700; font-size:16px; }
+  .note { color:#64748b; font-size:11px; margin-top:18px; line-height:1.6; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>字弹突击</h1>
+  <div class="sub">TYPE STRIKE · 支持作者持续更新</div>
+  <p style="color:#cbd5e1;font-size:14px;line-height:1.7;margin-bottom:24px;">
+    你喜欢这款打字射击小游戏吗？<br>
+    广告收入支撑服务器和更新，如果你愿意，也可以直接赞助。<br>
+    赞助不解锁任何数值优势，所有玩家公平竞技。
+  </p>
+  <div class="tier">
+    <div class="price">¥5</div>
+    <div class="desc"><b>请作者喝杯咖啡</b>感谢支持，游戏继续更新</div>
+  </div>
+  <div class="tier">
+    <div class="price">¥20</div>
+    <div class="desc"><b>月度赞助人</b>名字出现在游戏鸣谢名单</div>
+  </div>
+  <div class="tier">
+    <div class="price">¥100</div>
+    <div class="desc"><b>荣誉制作人</b>专属皮肤 + 鸣谢名单置顶</div>
+  </div>
+  <a class="btn" href="https://afdian.com/" target="_blank">前往爱发电支持</a>
+  <div class="note">
+    配置说明：把上面按钮链接换成你的爱发电主页地址（形如 https://afdian.com/a/你的用户名）。<br>
+    赞助档位可按实际调整。此页可部署到 ddj123.top/支持 或嵌入游戏内「支持作者」入口。
+  </div>
+</div>
+</body>
+</html>
