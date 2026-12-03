@@ -156,6 +156,8 @@
   GameApp.prototype._onFireMode = function (d) {
     this.fireMode = d.mode;
     this._renderFireMode();
+    // 输入模式切换后候选按钮随之显示/隐藏
+    if (this._lastCandidates) this._renderCandidates(this._lastCandidates);
   };
   GameApp.prototype._renderFireMode = function () {
     var el = this.root.querySelector('#ts-firemode');
@@ -204,10 +206,12 @@
   GameApp.prototype._renderCandidates = function (candidates) {
     var box = this.root.querySelector('#ts-candidates');
     if (!box) return;
-    // 只在移动端候选按钮区渲染
-    if (!this.platform.isMobile) { box.innerHTML = ''; return; }
+    this._lastCandidates = candidates;
     var self = this;
     box.innerHTML = '';
+    // 电脑端也显示候选按钮：输入发射模式下点字即发，方便纯鼠标游玩
+    // 自动射击模式隐藏，避免按钮挡住飞机
+    if (this.fireMode !== 'input') { box.classList.remove('show'); return; }
     candidates.slice(0, 12).forEach(function (ch) {
       var b = document.createElement('button');
       b.className = 'ts-cand';
@@ -215,6 +219,7 @@
       b.addEventListener('click', function () { self.engine.typeChar(ch); });
       box.appendChild(b);
     });
+    box.classList.add('show');
   };
 
   GameApp.prototype._setLevelInfo = function (chapterId, levelIndex, difficulty, title) {

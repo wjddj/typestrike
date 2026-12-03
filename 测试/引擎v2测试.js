@@ -156,6 +156,31 @@ try {
   e2.typeChar('9');
   ok('输入模式分数更高', e2.score >= autoScore);
 
+  console.log('== 电脑端鼠标命中检测 ==');
+  let h = newEngine();
+  h.setFireMode('input');
+  // 放一个普通怪在逻辑坐标 (200, 300)
+  h.enemies = [];
+  h.enemies.push({ text: '7', x: 200, y: 300, scale: 1, knock: 0, dead: false, shield: 0,
+    flash: 0, phase: 0, hp: 1, bulletHits: 0, color: '#fff' });
+  const hit = h.hitTestAt(205, 298);
+  ok('点中字符怪返回该怪', hit && hit.text === '7');
+  ok('点空白处无命中', h.hitTestAt(10, 10) === null);
+  // 序列怪：命中后返回序列当前要求的字符
+  h.enemies = [];
+  h.enemies.push({ text: 'ABC', x: 120, y: 200, scale: 1, knock: 0, dead: false,
+    shield: 0, flash: 0, phase: 0, hp: 1, sequence: ['A','B','C'], seqIndex: 1 });
+  const seqHit = h.hitTestAt(120, 200);
+  ok('点中序列怪返回该怪', !!seqHit && !!seqHit.sequence);
+  if (seqHit) eq('序列怪当前要求是第2个字符B', seqHit.sequence[seqHit.seqIndex], 'B');
+  // 点怪真正发射：命中普通怪后它被秒杀
+  h.enemies = [];
+  h.enemies.push({ text: '5', x: 240, y: 260, scale: 1, knock: 0, dead: false, shield: 0,
+    flash: 0, phase: 0, hp: 1, bulletHits: 0, color: '#fff', _burstDone: true });
+  const target = h.hitTestAt(240, 260);
+  if (target) h.typeChar(target.text);
+  ok('点怪发射后字符怪被击败', h.enemies[0].dead || h.kills > 0);
+
 } catch (err) {
   fail++;
   console.log('EXCEPTION: ' + err.message + '\n' + err.stack);

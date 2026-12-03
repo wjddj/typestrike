@@ -373,17 +373,45 @@
 
     if (hasCanvasEvent) {
       var dragging = false;
-      function moveTo(clientX) {
+      var dpr = global.devicePixelRatio || 1;
+      // CSS 像素 -> 画布逻辑坐标（与 _draw 的 setTransform 一致）
+      function toLogical(clientX, clientY) {
         var rect = self.canvas.getBoundingClientRect();
-        var cssX = clientX - rect.left;
-        var lx = (cssX * (global.devicePixelRatio || 1) - self.offsetX) / self.scale;
-        self.player.x = clamp(lx, 24, self.W - 24);
+        return {
+          x: ((clientX - rect.left) * dpr - self.offsetX) / self.scale,
+          y: ((clientY - rect.top) * dpr - self.offsetY) / self.scale
+        };
       }
-      this.canvas.addEventListener('mousedown', function (e) { dragging = true; moveTo(e.clientX); });
+      function moveTo(clientX) {
+        var p = toLogical(clientX, 0);
+        self.player.x = clamp(p.x, 24, self.W - 24);
+      }
+      // 电脑端鼠标：移动即跟随（不用按住），点击命中字符怪即发射对应字符
+      this.canvas.addEventListener('mousemove', function (e) {
+        if (self.state !== 'playing') return;
+        moveTo(e.clientX);
+      });
+      this.canvas.addEventListener('mousedown', function (e) {
+        dragging = true;
+        if (self.state !== 'playing') return;
+        var p = toLogical(e.clientX, e.clientY);
+        moveTo(e.clientX);
+        // 点到怪直接发字弹（序列怪发射它当前要求的字符）
+        var hit = self.hitTestAt(p.x, p.y);
+        if (hit) {
+          var ch = hit.sequence ? hit.sequence[hit.seqIndex] : hit.text;
+          self.typeChar(ch);
+        }
+      });
       if (hasWinEvent) global.addEventListener('mouseup', function () { dragging = false; });
-      this.canvas.addEventListener('mousemove', function (e) { if (dragging) moveTo(e.clientX); });
       this.canvas.addEventListener('touchstart', function (e) {
-        if (e.touches.length) moveTo(e.touches[0].clientX);
+        if (e.touches.length) {
+          var t = e.touches[0];
+          moveTo(t.clientX);
+          var p = toLogical(t.clientX, t.clientY);
+          var hit = self.hitTestAt(p.x, p.y);
+          if (hit) self.typeChar(hit.sequence ? hit.sequence[hit.seqIndex] : hit.text);
+        }
         e.preventDefault();
       }, { passive: false });
       this.canvas.addEventListener('touchmove', function (e) {
@@ -391,6 +419,20 @@
         e.preventDefault();
       }, { passive: false });
     }
+  };
+
+  // 命中检测：给定逻辑坐标，返回被点中的字符怪（取最近的一个），否则 null
+  Engine.prototype.hitTestAt = function (lx, ly) {
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < this.enemies.length; i++) {
+      var e = this.enemies[i];
+      if (e.dead) continue;
+      var r = (20 + e.text.length * 4) * (e.scale || 1) + 10; // 命中半径略大于绘制半径，好点
+      var dx = lx - e.x, dy = ly - (e.y - (e.knock || 0));
+      var d2 = dx * dx + dy * dy;
+      if (d2 <= r * r && d2 < bestD) { bestD = d2; best = e; }
+    }
+    return best;
   };
 
   // ---------- 游戏控制 ----------

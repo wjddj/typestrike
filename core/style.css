@@ -126,7 +126,7 @@ html, body {
 
 /* ---------- 游戏界面 ---------- */
 .ts-screen[data-screen="game"] { padding: 0; overflow: hidden; }
-#ts-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+#ts-canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
 .ts-hud {
   position: absolute; top: 0; left: 0; right: 0;
   display: flex; justify-content: space-between; align-items: flex-start;
@@ -150,9 +150,10 @@ html, body {
 }
 .ts-candidates {
   position: absolute; bottom: 12px; left: 0; right: 0;
-  display: flex; gap: 7px; flex-wrap: wrap; justify-content: center;
-  padding: 0 12px; pointer-events: none;
+  display: none; gap: 7px; flex-wrap: wrap; justify-content: center;
+  padding: 0 12px; pointer-events: none; z-index: 8;
 }
+.ts-candidates.show { display: flex; }
 .ts-cand {
   pointer-events: auto;
   min-width: 42px; height: 42px; padding: 0 10px;
@@ -160,6 +161,12 @@ html, body {
   background: rgba(8, 145, 178, 0.25); color: #fff;
   font-size: 17px; font-weight: 700; cursor: pointer;
   backdrop-filter: blur(4px);
+  transition: background .12s, transform .08s;
+}
+/* 电脑端：候选按钮放大、悬停高亮，提示可点 */
+@media (hover: hover) and (pointer: fine) {
+  .ts-cand { min-width: 46px; height: 46px; font-size: 18px; }
+  .ts-cand:hover { background: rgba(34, 211, 238, 0.45); border-color: #67e8f9; }
 }
 .ts-cand:active { background: rgba(34, 211, 238, 0.6); transform: scale(0.94); }
 
