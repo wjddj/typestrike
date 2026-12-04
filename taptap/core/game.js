@@ -25,6 +25,10 @@
     this.engine = new TS.Engine(this.canvas, { platform: this.platform });
     this.engine.pronunciation.setEnabled(this.profile.speakEnabled);
     this.fireMode = 'auto';             // 玩家选择的发射模式
+    // v10：敌机字符显隐（持久化，默认显示）
+    var sc = null;
+    try { sc = global.localStorage ? global.localStorage.getItem('ts_show_char') : null; } catch (e) { sc = null; }
+    this._showChar = sc !== '0';
     this.currentLevel = null;
     this.currentDifficulty = CFG.DIFFICULTY.easy;
     this.pendingResult = null;
@@ -283,6 +287,28 @@
     // v9：炸弹按钮（空格键在引擎里绑定）
     var bombBtn = this.root.querySelector('#ts-bomb-btn');
     if (bombBtn) bombBtn.onclick = function () { self.engine.useBomb(); };
+    // v10：字符显隐开关
+    var charBtn = this.root.querySelector('#ts-char-btn');
+    if (charBtn) charBtn.onclick = function () { self.toggleCharVisible(); };
+    this._updateCharBtn();
+  };
+
+  // v10：敌机字符显示 / 隐藏。隐藏后靠机下目标栏读数输入，画面更干净。
+  GameApp.prototype.toggleCharVisible = function () {
+    this._showChar = !this._showChar;
+    this.engine.setCharVisible(this._showChar);
+    this._updateCharBtn();
+    try {
+      if (global.localStorage) global.localStorage.setItem('ts_show_char', this._showChar ? '1' : '0');
+    } catch (e) { /* 隐私模式下忽略 */ }
+    this._toast(this._showChar ? '敌机字符已显示' : '敌机字符已隐藏 · 看机下目标栏输入');
+  };
+
+  GameApp.prototype._updateCharBtn = function () {
+    var btn = this.root.querySelector('#ts-char-btn');
+    if (!btn) return;
+    btn.textContent = this._showChar ? '字 显' : '字 隐';
+    btn.classList.toggle('hidden-mode', !this._showChar);
   };
 
   // ---------- 显示切换 ----------
@@ -336,6 +362,7 @@
       mode: 'level',
       fireMode: this.fireMode,
       chapterId: chapterId,
+      showChar: this._showChar,
       charStats: this.profile.playerStats.final,
       speakEnabled: this._speakEnabled(),
       battlePets: this._battlePets()
@@ -356,6 +383,7 @@
       mode: 'daily',
       seed: CFG.dailySeed(),
       fireMode: this.fireMode,
+      showChar: this._showChar,
       speakEnabled: this._speakEnabled(),
       battlePets: this._battlePets()
     });
@@ -372,6 +400,7 @@
       charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english),
       mode: 'endless',
       fireMode: this.fireMode,
+      showChar: this._showChar,
       speakEnabled: this._speakEnabled(),
       battlePets: this._battlePets()
     });
@@ -450,23 +479,12 @@
     }
   };
 
+  // v10：候选栏已由引擎的「机下目标输入栏」取代（直接显示整串与输入进度），
+  // 这里保留空实现，避免旧 DOM 栏与目标栏重复。
   GameApp.prototype._renderCandidates = function (candidates) {
-    var box = this.root.querySelector('#ts-candidates');
-    if (!box) return;
     this._lastCandidates = candidates;
-    var self = this;
-    box.innerHTML = '';
-    // 电脑端也显示候选按钮：输入发射模式下点字即发，方便纯鼠标游玩
-    // 自动射击模式隐藏，避免按钮挡住飞机
-    if (this.fireMode !== 'input') { box.classList.remove('show'); return; }
-    candidates.slice(0, 12).forEach(function (ch) {
-      var b = document.createElement('button');
-      b.className = 'ts-cand';
-      b.textContent = ch;
-      b.addEventListener('click', function () { self.engine.typeChar(ch); });
-      box.appendChild(b);
-    });
-    box.classList.add('show');
+    var box = this.root.querySelector('#ts-candidates');
+    if (box) { box.innerHTML = ''; box.classList.remove('show'); }
   };
 
   GameApp.prototype._setLevelInfo = function (chapterId, levelIndex, difficulty, title) {

@@ -391,7 +391,7 @@ try {
   vp._spawnPowerup(vp.player.x, vp.player.y);
   eq('道具已生成', vp.powerups.length, 1);
   vp._update(0.016);
-  eq('拾取后火力 +1', vp.powerLevel, 1);
+  ok('拾取后火力提升', vp.powerLevel >= 1);
   ok('火力有时限', vp.powerTimer > 0);
   // 敌弹：精英开火后生成，命中未无敌玩家扣容错
   const ve = newEngine();
@@ -422,6 +422,124 @@ try {
   ok('冲击波环在扩散', vr.rings[0].r > 3);
   for (let i = 0; i < 10; i++) vr._update(0.1);
   eq('冲击波环到期消失', vr.rings.length, 0);
+
+  console.log('== v10 普通怪开火 / 字符显隐 / 目标栏 / 飞入飞出 / 掉落 ==');
+  // 普通怪也会开火
+  const vf = newEngine();
+  vf.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: ['1', '2', '3'] });
+  vf.enemies = [];
+  vf._spawnEnemy();
+  const normal = vf.enemies[0];
+  normal.kind = 'normal'; normal.y = 300; normal.x = 240;
+  let fired = false;
+  for (let i = 0; i < 400 && vf.state === 'playing'; i++) {
+    vf._update(0.05);
+    if (vf.enemyBullets.length > 0) { fired = true; break; }
+  }
+  ok('普通怪会开火', fired);
+  // 敌弹上限：塞满后开火不再新增
+  const ebCap = TS.config.TUNING.enemyBulletMax;
+  vf.enemyBullets = [];
+  for (let i = 0; i < ebCap; i++) vf.enemyBullets.push({ x: -200, y: -200, vx: 0, vy: 0, r: 5, life: 8 });
+  vf.enemies = [normal];
+  normal.dead = false; normal.y = 300; normal.kind = 'normal'; normal.fireTimer = -1;
+  vf._update(0.016);
+  ok('敌弹达到上限后不再新增', vf.enemyBullets.length <= ebCap);
+
+  // 字符显隐
+  const vc = newEngine();
+  vc.start({ difficulty: TS.config.DIFFICULTY.easy });
+  eq('默认显示字符', vc.showChar, true);
+  eq('setCharVisible(false) 返回 false', vc.setCharVisible(false), false);
+  vc.start({ difficulty: TS.config.DIFFICULTY.easy, showChar: false });
+  eq('start 可通过 showChar 关闭', vc.showChar, false);
+
+  // 机下目标栏
+  const vt = newEngine();
+  vt.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: ['1', '2', '3'] });
+  vt.enemies = [];
+  vt._spawnEnemy();
+  const tn = vt.enemies[0];
+  tn.kind = 'normal'; tn.sequence = null; tn.chars = null; tn.text = '7';
+  tn.x = 150; tn.y = 300; tn.color = '#22d3ee';
+  vt._updateTargets();
+  eq('目标栏 1 条', vt.targets.length, 1);
+  eq('目标字符正确', vt.targets[0].next, '7');
+  eq('目标输入键正确', vt.targets[0].input, '7');
+  vt.typeChar(vt.targets[0].input);
+  eq('点目标栏可秒杀', vt.enemies.filter(function (x) { return !x.dead; }).length, 0);
+
+  // 序列目标：整串显示 + 进度
+  const vs = newEngine();
+  vs.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: ['4', '3', '2'] });
+  vs.enemies = [];
+  vs._spawnEnemy();
+  const se = vs.enemies[0];
+  se.kind = 'sequence'; se.sequence = ['4', '3', '2']; se.chars = ['4', '3', '2'];
+  se.seqIndex = 1; se.text = '4'; se.x = 160; se.y = 300; se.color = '#fbbf24';
+  vs._updateTargets();
+  eq('序列目标显示整串', vs.targets[0].text, '432');
+  eq('序列已完成字符数', vs.targets[0].done, 1);
+  eq('序列下一个字符', vs.targets[0].next, '3');
+  eq('序列目标输入键', vs.targets[0].input, '3');
+
+  // v10：打普通怪的字不应清空序列进度（目标栏混排时的关键手感）
+  const vfair = newEngine();
+  vfair.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: ['9', '4', '3'] });
+  vfair.enemies = [];
+  vfair._spawnEnemy();
+  const fn = vfair.enemies[0];
+  fn.kind = 'normal'; fn.sequence = null; fn.chars = null; fn.text = '9'; fn.y = 300;
+  vfair._spawnEnemy();
+  const fsq = vfair.enemies[1];
+  fsq.kind = 'sequence'; fsq.sequence = ['4', '3', '2']; fsq.chars = ['4', '3', '2'];
+  fsq.seqIndex = 1; fsq.y = 250;
+  vfair.typeChar('9');
+  eq('打普通怪不重置序列进度', fsq.seqIndex, 1);
+  vfair.typeChar('7');
+  eq('无效字符仍会重置序列', fsq.seqIndex, 0);
+
+  // v10：目标栏点选带 uid，同字符时精确命中被点的普通怪，不会被序列怪抢走
+  const vuid = newEngine();
+  vuid.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: ['3'] });
+  vuid.enemies = [];
+  vuid._spawnEnemy();
+  const un = vuid.enemies[0];
+  un.kind = 'normal'; un.sequence = null; un.chars = null; un.text = '3'; un.y = 300;
+  vuid._spawnEnemy();
+  const us = vuid.enemies[1];
+  us.kind = 'sequence'; us.sequence = ['4', '3']; us.chars = ['4', '3'];
+  us.seqIndex = 1; us.y = 260;
+  vuid.typeChar('3', un.uid);
+  ok('目标栏点选精确命中普通怪', !!un.dead);
+  eq('目标栏点选不推进序列怪', us.seqIndex, 1);
+
+  // 飞入 / 飞出
+  const vfly = newEngine();
+  vfly.start({ difficulty: TS.config.DIFFICULTY.easy });
+  eq('开局飞入进度 0', vfly.player.enter, 0);
+  for (let i = 0; i < 20; i++) vfly._update(0.05);
+  ok('1 秒后飞入完成', vfly.player.enter >= 1);
+  vfly._gameOver(true);
+  eq('胜利后启动飞出', vfly.player.exitT, 0);
+
+  // 掉落装备特效与磁吸
+  const vl = newEngine();
+  vl.start({ difficulty: TS.config.DIFFICULTY.easy });
+  vl.powerups = [];
+  vl._spawnPowerup(240, 300);
+  ok('掉落物带光束参数', vl.powerups[0].seed !== undefined);
+  vl.player.x = 240; vl.player.y = 300;
+  vl._update(0.016);
+  eq('靠近即磁吸拾取', vl.powerups.length, 0);
+  ok('拾取后火力提升', vl.powerLevel >= 1);
+  // 大掉落 +2
+  const vbig = newEngine();
+  vbig.start({ difficulty: TS.config.DIFFICULTY.easy });
+  vbig.powerLevel = 0;
+  vbig.powerups = [{ x: vbig.player.x, y: vbig.player.y, vy: 64, t: 0, big: true, seed: 1 }];
+  vbig._update(0.016);
+  eq('大掉落 +2 火力', vbig.powerLevel, 2);
 
 } catch (err) {
   fail++;

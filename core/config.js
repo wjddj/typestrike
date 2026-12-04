@@ -226,6 +226,13 @@
       enemyBulletSpeed: 150,  // 敌弹速度 px/s（慢，给玩家反应时间）
       enemyFireMin: 6,        // 精英/Boss 首次开火延迟（秒）
       enemyFireGap: 4.5,      // 敌弹间隔（秒）
+      // v10：普通小怪也偶尔开火，制造紧张感但要控量
+      normalFireMin: 2.6,     // 普通怪首次开火延迟下限（秒）
+      normalFireGap: 5.0,     // 普通怪开火间隔（秒，再乘 0.8~1.35 随机）
+      normalBulletMul: 0.88,  // 普通怪子弹速度倍率（比精英慢一点，更可躲）
+      enemyBulletMax: 16,     // 全屏敌弹上限，防止弹幕压死打字
+      playerBaseY: 118,       // 战机距底部基准高度（给机下目标栏留位）
+      playerMinYRatio: 0.52,  // 战机可上移到的最高位置（画面高度比例）
       comboThreshold: 5,      // 连击火焰阈值
       bulletSpeed: 620,       // 子弹速度 px/s
       playerSpeed: 340,       // 玩家移动速度 px/s

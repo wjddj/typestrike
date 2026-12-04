@@ -176,6 +176,8 @@
     this.knock = 0;       // 击退位移
     this.phase = Math.random() * Math.PI * 2;
     this.bulletHits = 0;
+    this.uid = ++Enemy._uid;   // v10：目标栏排序用的稳定 id
+    this.muzzle = 0;           // v10：开火枪口闪光计时
     this.kind = opts.kind || 'normal';       // normal / elite / boss
     this.sequence = opts.sequence || null;   // 序列怪：字符数组
     this.seqIndex = 0;                        // 当前要求输入的序列位置
@@ -191,13 +193,17 @@
     // 交战线字段保留兼容（调试/存档不再使用），v8 起敌人一出现即可被击中
     this.armY = (opts.armY === undefined ? undefined : opts.armY);
   }
+  Enemy._uid = 0;
+
   Enemy.prototype.update = function (dt, time) {
     this.y += this.speed * dt;
     this.flash -= dt;
     this.knock *= 0.9;
     this.phase += dt * 3;
+    if (this.muzzle > 0) this.muzzle -= dt;
   };
-  Enemy.prototype.draw = function (ctx) {
+  Enemy.prototype.draw = function (ctx, showChar) {
+    var show = showChar !== false;   // v10：字符显隐由引擎统一控制
     var x = this.x;
     var y = this.y - this.knock;
     var bob = Math.sin(this.phase) * 2;
@@ -247,10 +253,16 @@
         ctx.beginPath();
         ctx.rect(cx - cell * 0.42, cy - cell * 0.42, cell * 0.84, cell * 0.84);
         ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
-        ctx.fillStyle = flash ? '#000' : (done ? '#4ade80' : '#fff');
-        ctx.font = 'bold ' + Math.round(cell * 0.5) + 'px system-ui, sans-serif';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(this.chars[ci], cx, cy + 1);
+        if (show) {
+          ctx.fillStyle = flash ? '#000' : (done ? '#4ade80' : '#fff');
+          ctx.font = 'bold ' + Math.round(cell * 0.5) + 'px system-ui, sans-serif';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(this.chars[ci], cx, cy + 1);
+        } else if (cur && !flash) {
+          // 隐藏字符时用一个小方点标出「该打第几个」
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(cx - 3, cy - 3, 6, 6);
+        }
       }
       this._drawHpBar(ctx, x, fy - 10, fw, flash);
       ctx.restore();
@@ -292,11 +304,24 @@
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
-    ctx.fillStyle = flash ? '#000' : '#fff';
-    ctx.font = 'bold ' + Math.round(16 * this.scale) + 'px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(this.text, x, y + 1);
+    if (show) {
+      ctx.fillStyle = flash ? '#000' : '#fff';
+      ctx.font = 'bold ' + Math.round(16 * this.scale) + 'px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(this.text, x, y + 1);
+    }
+    // v10：开火枪口闪光（先亮一下再出弹，给玩家反应时间）
+    if (this.muzzle > 0 && !flash) {
+      ctx.globalAlpha = clamp(this.muzzle / 0.18, 0, 1);
+      ctx.fillStyle = '#fca5a5';
+      ctx.shadowColor = '#f87171'; ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(x, y + r * 0.5, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+    }
     this._drawHpBar(ctx, x, y - r - 10, r * 2, flash);
     ctx.restore();
   };
@@ -402,7 +427,20 @@
     };
 
     // 实体
-    this.player = { x: this.W / 2, y: this.H - 90, w: 34, h: 34, invincible: 0 };
+    // v10：战机基准位置上移，给机下「目标输入栏」留出位置
+    this.baseY = this.H - T.playerBaseY;
+    this.player = {
+      x: this.W / 2, y: this.baseY, w: 34, h: 34, invincible: 0,
+      tilt: 0,          // 侧倾角（左右移动时压机身）
+      enter: 1,         // 0→1 飞入进度
+      exitT: null       // 胜利飞出计时（null 表示不飞出）
+    };
+    // v10：字符显隐 + 机下目标栏
+    this.showChar = true;
+    this.targets = [];
+    this._targetSig = '';
+    this._dockRects = [];
+    this._prevPX = null;
     // v8：出战宠物（跟随玩家显示在两侧），元素 { q, level, atk, name }
     this.battlePets = [];
     this.bullets = [];
@@ -522,7 +560,16 @@
       }
       function moveTo(clientX) {
         var p = toLogical(clientX, 0);
-        self.player.x = clamp(p.x, 24, self.W - 24);
+        self.player.x = clamp(p.x, -14, self.W + 14);
+      }
+      // v10：点目标栏 = 输入该字符
+      function dockHit(px, py) {
+        var rs = self._dockRects || [];
+        for (var i = 0; i < rs.length; i++) {
+          var r = rs[i];
+          if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) return r;
+        }
+        return null;
       }
       // 电脑端鼠标：移动即跟随（不用按住），点击命中字符怪即发射对应字符
       this.canvas.addEventListener('mousemove', function (e) {
@@ -533,6 +580,9 @@
         dragging = true;
         if (self.state !== 'playing') return;
         var p = toLogical(e.clientX, e.clientY);
+        // 先判目标栏，命中就输入，不移动飞机
+        var dr = dockHit(p.x, p.y);
+        if (dr) { self.typeChar(dr.key, dr.uid); return; }
         moveTo(e.clientX);
         // 点到怪直接发字弹（序列怪发射它当前要求的字符）
         var hit = self.hitTestAt(p.x, p.y);
@@ -545,8 +595,10 @@
       this.canvas.addEventListener('touchstart', function (e) {
         if (e.touches.length) {
           var t = e.touches[0];
-          moveTo(t.clientX);
           var p = toLogical(t.clientX, t.clientY);
+          var dr = dockHit(p.x, p.y);
+          if (dr) { self.typeChar(dr.key, dr.uid); e.preventDefault(); return; }
+          moveTo(t.clientX);
           var hit = self.hitTestAt(p.x, p.y);
           if (hit) self.typeChar(hit.sequence ? hit.sequence[hit.seqIndex] : hit.text);
         }
@@ -629,6 +681,7 @@
     this.random = cfg.seed ? CFG.seededRandom(cfg.seed) : Math.random;
     this.mode = cfg.mode || 'level';
     this.fireMode = cfg.fireMode || this.fireMode || 'auto';
+    if (cfg.showChar !== undefined) this.showChar = !!cfg.showChar;
     if (cfg.charStats) this.charStats = cfg.charStats;
     if (cfg.weaponEffect) this.weaponEffect = cfg.weaponEffect;
     if (cfg.speakEnabled !== undefined) this.pronunciation.setEnabled(cfg.speakEnabled);
@@ -652,7 +705,15 @@
     this.enemyBullets = [];
     if (this.pixelFx) this.pixelFx.reset();
     if (this.audio.startMusic) this.audio.startMusic(this.chapterId >= 4 ? 'boss' : 'stage');
-    this.player.x = this.W / 2; this.player.invincible = 1;
+    // v10：战机从屏幕下方飞入；目标栏清空
+    this.targets = []; this._targetSig = ''; this._dockRects = [];
+    this.player.x = this.W / 2;
+    this.player.y = this.baseY;
+    this.player.tilt = 0;
+    this.player.enter = 0;
+    this.player.exitT = null;
+    this.player.invincible = 1.4;
+    this._prevPX = this.player.x;
     this.state = 'playing';
     this.running = true;
     if (!this._rafStarted) {
@@ -701,6 +762,9 @@
     if (!this.running) return;
     var dt = (now - this._lastTime) / 1000;
     this._lastTime = now;
+    // v10 修复：start() 里用 performance.now() 对齐时，首帧 rAF 时间戳可能更早，
+    // 会算出负 dt，导致冲击波环半径变负、Canvas arc 抛 IndexSizeError。
+    if (!isFinite(dt) || dt < 0) dt = 0;
     if (dt > 0.05) dt = 0.05; // 防止切后台后跳帧
     this.time += dt;
 
@@ -710,6 +774,11 @@
       } else {
         this._update(dt);
       }
+    } else if (this.state === 'result' && this.player && this.player.exitT !== null) {
+      // v10：胜利后战机加速向上飞出画面
+      this.player.exitT += dt;
+      this.player.y -= (90 + this.player.exitT * 520) * dt;
+      this.player.tilt = clamp(this.player.tilt + dt * 0.9, -0.42, 0.42);
     }
     // externalRender=true 时由外部 UI 层统一调度绘制，避免单 canvas 冲突
     if (!this.externalRender) this._draw();
@@ -721,11 +790,25 @@
     this.elapsed += dt;
     this.bgPhase += dt;
 
-    // 玩家移动（键盘）
+    // 玩家移动（键盘，左右 + 上下）。v10：允许机身左右各出屏 14px，像真的能飞出去
     var dir = 0;
     if (this._keys['a'] || this._keys['A'] || this._keys['ArrowLeft']) dir -= 1;
     if (this._keys['d'] || this._keys['D'] || this._keys['ArrowRight']) dir += 1;
-    this.player.x = clamp(this.player.x + dir * T.playerSpeed * dt, 24, this.W - 24);
+    this.player.x = clamp(this.player.x + dir * T.playerSpeed * dt, -14, this.W + 14);
+    var vdir = 0;
+    if (this._keys['ArrowUp']) vdir -= 1;
+    if (this._keys['ArrowDown']) vdir += 1;
+    if (vdir) {
+      var minPY = this.H * T.playerMinYRatio;
+      var maxPY = this.H - 100;   // 不压到机下目标栏
+      this.player.y = clamp(this.player.y + vdir * T.playerSpeed * 0.82 * dt, minPY, maxPY);
+    }
+    // 飞入进度：0→1（约 0.7 秒），期间无敌
+    if (this.player.enter < 1) this.player.enter = Math.min(1, this.player.enter + dt / 0.7);
+    // 侧倾：按每帧横向位移平滑压机身
+    var dxp = this.player.x - (this._prevPX === null ? this.player.x : this._prevPX);
+    this._prevPX = this.player.x;
+    this.player.tilt = clamp(this.player.tilt * 0.82 + dxp * 0.05, -0.26, 0.26);
     if (this.player.invincible > 0) this.player.invincible -= dt;
     if (this.bombCd > 0) this.bombCd -= dt;
     // v9：火力道具到期自动降级
@@ -874,16 +957,35 @@
     }
     this.bullets = this.bullets.filter(function (b) { return !b.dead; });
 
-    // v9：精英/Boss 周期开火（敌弹慢，玩家可躲）
+    // v10：敌机开火。精英/Boss 周期连发；普通怪也偶尔来一发（难度越高越密），
+    // 但全屏敌弹设上限，保证「紧张」而不是「满屏弹幕没法打字」。
+    var aggr = this.difficulty.key === 'hard' ? 0.72 : (this.difficulty.key === 'normal' ? 0.88 : 1);
     for (var efi = 0; efi < this.enemies.length; efi++) {
       var fe = this.enemies[efi];
-      if (fe.dead || (fe.kind !== 'sequence' && fe.kind !== 'elite' && fe.kind !== 'boss')) continue;
+      if (fe.dead) continue;
+      var heavy = fe.kind === 'sequence' || fe.kind === 'elite' || fe.kind === 'boss';
+      if (!heavy) {
+        // 普通怪落到画面 18% 以下才开火，避免刚冒头就偷袭
+        if (fe.y < this.H * 0.18) continue;
+        if (fe.fireTimer === undefined) fe.fireTimer = T.normalFireMin + Math.random() * 3.5;
+        fe.fireTimer -= dt;
+        if (fe.fireTimer <= 0) {
+          fe.fireTimer = T.normalFireGap * aggr * rand(0.8, 1.35);
+          if (this.enemyBullets.length < T.enemyBulletMax) {
+            fe.muzzle = 0.18;
+            this._spawnEnemyBullet(fe, T.normalBulletMul);
+          }
+        }
+        continue;
+      }
       if (fe.fireTimer === undefined) fe.fireTimer = T.enemyFireMin + Math.random() * 2;
       fe.fireTimer -= dt;
       if (fe.fireTimer <= 0) {
-        fe.fireTimer = T.enemyFireGap;
+        if (this.enemyBullets.length >= T.enemyBulletMax) { fe.fireTimer = 0.5; continue; }
+        fe.fireTimer = T.enemyFireGap * aggr;
+        fe.muzzle = 0.18;
         this._spawnEnemyBullet(fe);
-        if (fe.kind === 'boss') { this._spawnEnemyBullet(fe); }
+        if (fe.kind === 'boss') { this._spawnEnemyBullet(fe, 1.08); }
       }
     }
     // 敌弹更新：命中玩家（非无敌）扣一次容错，否则越过底线消失
@@ -907,17 +1009,22 @@
       }
       if (eb.life <= 0 || eb.y > ebKillY || eb.x < -40 || eb.x > this.W + 40) this.enemyBullets.splice(ebi, 1);
     }
-    // 火力道具更新：下落到玩家附近即拾取
+    // 火力道具更新：靠近玩家先被磁吸，贴到身上再拾取
     for (var pui = this.powerups.length - 1; pui >= 0; pui--) {
       var pu = this.powerups[pui];
-      pu.t += dt; pu.y += pu.vy * dt;
+      pu.t += dt;
       var udx = pu.x - this.player.x, udy = pu.y - this.player.y;
-      if (udx * udx + udy * udy < 26 * 26) {
+      var ud2 = udx * udx + udy * udy;
+      if (ud2 < 96 * 96) {
+        // 磁吸：越近吸力越强，做出「被吸过去」的爽感
+        var pull = (1 - Math.sqrt(ud2) / 96) * 9 * dt;
+        pu.x -= udx * pull; pu.y -= udy * pull;
+      } else {
+        pu.y += pu.vy * dt;
+      }
+      if (ud2 < 32 * 32) {
         this.powerups.splice(pui, 1);
-        this.powerLevel = Math.min(T.powerMax, this.powerLevel + 1);
-        this.powerTimer = T.powerDuration;
-        this.audio.pickup ? this.audio.pickup() : this.audio.combo(2);
-        this._float(this.player.x, this.player.y - 55, '火力 +' + this.powerLevel, '#fbbf24', 18);
+        this._pickupPowerup(pu);
         continue;
       }
       if (pu.y > ebKillY) this.powerups.splice(pui, 1);
@@ -1071,13 +1178,66 @@
     return '#4ade80';
   };
 
+  // 推进序列怪一格（键盘与目标栏点击共用）
+  Engine.prototype._advanceSequence = function (se, ch) {
+    se.seqIndex++;
+    se.flash = 0.1;
+    se.knock = 6;
+    // 序列怪不在推进时读单字符，等完成时整体朗读（见 _perfectKill）
+    this.lightnings.push(new Lightning(this.player.x, this.player.y - 20, se.x, se.y));
+    if (this.fireMode === 'input') this.charBullets.push(new CharBullet(ch, this.player.x, this.player.y - 18, se));
+    this.audio.hit();
+    this._float(se.x, se.y - 26, ch + ' ✓', '#4ade80', 16);
+    // 序列完成：完美击杀
+    if (se.seqIndex >= se.sequence.length) {
+      this._perfectKill(se);
+      this._afterKill(1, true, ch);
+    } else {
+      this._emit('sequence', { progress: se.seqIndex, total: se.sequence.length, kind: se.kind });
+    }
+    this._updateCandidates();
+  };
+
   // ---------- 字符输入（核心玩法） ----------
-  Engine.prototype.typeChar = function (ch) {
+  // targetUid：机下目标栏点击时传入，精确命中该目标，不会被序列怪抢走输入
+  Engine.prototype.typeChar = function (ch, targetUid) {
     if (this.state !== 'playing' || !ch) return;
     ch = String(ch);
 
-    // 序列怪优先：若当前要求字符与输入一致，推进序列；否则重置并加护盾
     var self = this;
+
+    if (targetUid !== undefined && targetUid !== null) {
+      var fe = null;
+      for (var fi = 0; fi < this.enemies.length; fi++) {
+        if (this.enemies[fi].uid === targetUid) { fe = this.enemies[fi]; break; }
+      }
+      if (!fe || fe.dead) return;
+      if (fe.sequence) {
+        var fwant = String(fe.sequence[fe.seqIndex] || '');
+        var fhit = (fwant === ch) || (/[a-zA-Z]/.test(fwant) && fwant.toLowerCase() === ch.toLowerCase());
+        if (fhit) this._advanceSequence(fe, ch);
+        return;
+      }
+      var fok = (fe.text === ch) ||
+        (/[a-zA-Z]/.test(ch) && String(fe.text).toLowerCase() === ch.toLowerCase());
+      if (!fok) return;
+      this.pronunciation.speakBilingual(fe.text);
+      this.lightnings.push(new Lightning(this.player.x, this.player.y - 20, fe.x, fe.y));
+      if (fe.shield > 0) {
+        fe.shield--;
+        fe.flash = 0.12;
+        this.audio.hit();
+        this._float(fe.x, fe.y - 20, '破盾', '#f87171', 15);
+        this._burst(fe.x, fe.y, '#f87171', 8, 0.6);
+      } else {
+        this._killEnemy(fe, true);
+        this._afterKill(1, false, ch);
+      }
+      this._updateCandidates();
+      return;
+    }
+
+    // 序列怪优先：若当前要求字符与输入一致，推进序列；否则重置并加护盾
     var seqEnemies = this.enemies.filter(function (e) {
       return e.sequence && !e.dead && self._canHit(e);
     });
@@ -1086,35 +1246,8 @@
       var want = se.sequence[se.seqIndex];
       var hit = (want === ch) || (/[a-zA-Z]/.test(want) && want.toLowerCase() === ch.toLowerCase());
       if (!hit) continue;
-      se.seqIndex++;
-      se.flash = 0.1;
-      se.knock = 6;
-      // 序列怪不在推进时读单字符，等完成时整体朗读（见 _perfectKill）
-      this.lightnings.push(new Lightning(this.player.x, this.player.y - 20, se.x, se.y));
-      if (this.fireMode === 'input') this.charBullets.push(new CharBullet(ch, this.player.x, this.player.y - 18, se));
-      this.audio.hit();
-      this._float(se.x, se.y - 26, ch + ' ✓', '#4ade80', 16);
-      // 序列完成：完美击杀
-      if (se.seqIndex >= se.sequence.length) {
-        this._perfectKill(se);
-        this._afterKill(1, true, ch);
-      } else {
-        this._emit('sequence', { progress: se.seqIndex, total: se.sequence.length, kind: se.kind });
-      }
-      // 序列怪一次输入只命中一个目标
-      this._updateCandidates();
+      this._advanceSequence(se, ch);
       return;
-    }
-
-    // 输错时只惩罚「距离最近」的那只序列怪（避免一刀切把所有序列怪都重置）
-    if (seqEnemies.length) {
-      var nearestSeq = this._nearestEnemy(this.player.x, this.player.y,
-        function (e) { return !!e.sequence && !e.dead && self._canHit(e); });
-      if (nearestSeq) {
-        nearestSeq.seqIndex = 0;
-        nearestSeq.wrongShield = (nearestSeq.wrongShield || 0) + 1;
-        this._float(nearestSeq.x, nearestSeq.y - 26, '顺序错!', '#f87171', 15);
-      }
     }
 
     // 普通怪匹配：只匹配已经进入射程的，按距离由近到远排序，先打最近的
@@ -1127,6 +1260,17 @@
       });
     }
     if (!matches.length) {
+      // v10：只有「这个字谁都打不到」时才判序列输错。以前先惩罚序列怪，
+      // 导致打普通怪的字也会把精英进度清零，机下目标栏混排时体验很糟。
+      if (seqEnemies.length) {
+        var nearestSeq = this._nearestEnemy(this.player.x, this.player.y,
+          function (e) { return !!e.sequence && !e.dead && self._canHit(e); });
+        if (nearestSeq) {
+          nearestSeq.seqIndex = 0;
+          nearestSeq.wrongShield = (nearestSeq.wrongShield || 0) + 1;
+          this._float(nearestSeq.x, nearestSeq.y - 26, '顺序错!', '#f87171', 15);
+        }
+      }
       if (this.combo > 0) {
         this.combo = 0;
         this._float(this.player.x, this.player.y - 40, 'MISS', '#f87171', 16);
@@ -1282,20 +1426,39 @@
     return true;
   };
 
-  // v9：火力道具。击杀普通怪按概率掉落，落在底线上消失。
+  // v10：火力道具。掉落时给一圈冲击环 + 光柱闪光，12% 概率出「大掉落」（金色，+2 火力）。
   Engine.prototype._spawnPowerup = function (x, y) {
-    this.powerups.push({ x: x, y: y, vy: 70, t: 0 });
+    var big = Math.random() < 0.12;
+    this.powerups.push({ x: x, y: y, vy: 64, t: 0, big: big, seed: Math.random() * 6.28 });
+    this._ring(x, y, big ? 34 : 24, big ? '#fde047' : '#fbbf24');
+    this._burst(x, y, big ? '#fde047' : '#fbbf24', big ? 16 : 9, 0.7);
   };
 
-  // v9：敌弹。只有精英/Boss 发射，速度慢，给玩家可读的反应时间。
-  Engine.prototype._spawnEnemyBullet = function (e) {
+  // 拾取：向内收束的冲击环 + 火花 + 像素火花，做出「装备入袋」的反馈
+  Engine.prototype._pickupPowerup = function (pu) {
+    var gain = pu.big ? 2 : 1;
+    this.powerLevel = Math.min(T.powerMax, this.powerLevel + gain);
+    this.powerTimer = T.powerDuration;
+    if (this.audio.pickup) this.audio.pickup(); else this.audio.combo(2);
+    this._ring(this.player.x, this.player.y, pu.big ? 92 : 68, pu.big ? '#fde047' : '#fbbf24');
+    this._burst(this.player.x, this.player.y, pu.big ? '#fde047' : '#fbbf24', pu.big ? 22 : 14, 1.15);
+    if (this.pixelFx) this.pixelFx.spawn('spark', this.player.x, this.player.y - 6);
+    this._float(this.player.x, this.player.y - 62,
+      (pu.big ? '火力 +2' : '火力 +1') + '  Lv' + this.powerLevel, pu.big ? '#fde047' : '#fbbf24', pu.big ? 20 : 18);
+    this.flash = Math.max(this.flash, pu.big ? 0.34 : 0.18);
+    this._shake(T.shakeLight);
+  };
+
+  // v10：敌弹。精英/Boss 与普通怪都会发，速度慢，给玩家可读的反应时间。
+  Engine.prototype._spawnEnemyBullet = function (e, mul) {
     var dx = this.player.x - e.x, dy = this.player.y - e.y;
     var d = Math.sqrt(dx * dx + dy * dy) || 1;
-    var sp = T.enemyBulletSpeed;
+    var sp = T.enemyBulletSpeed * (mul || 1);
     this.enemyBullets.push({
       x: e.x, y: e.y + 12,
       vx: dx / d * sp, vy: dy / d * sp,
-      r: 5, life: 8
+      r: e.kind === 'boss' ? 6 : 5, life: 8,
+      kind: e.kind || 'normal'
     });
   };
 
@@ -1338,11 +1501,69 @@
       this._candCache = key;
       this._emit('candidates', { candidates: list, sequenceMode: need.length > 0 });
     }
+    // v10：目标栏数据与候选同步刷新
+    this._updateTargets();
+  };
+
+  // v10：字符显隐开关（隐藏后仍可在机下目标栏看到并输入）
+  Engine.prototype.setCharVisible = function (v) {
+    this.showChar = !!v;
+    return this.showChar;
+  };
+
+  // v10：机下目标栏数据。序列/Boss 显示整串与进度，小怪显示字符；
+  // 按「Boss > 序列精英 > 普通怪」排序，同档按生成顺序稳定排列，避免打字时乱跳。
+  Engine.prototype._buildTargets = function () {
+    var self = this;
+    var rows = [];
+    this.enemies.forEach(function (e) {
+      if (!e || e.dead || !self._canHit(e)) return;
+      var t = {
+        uid: e.uid || 0, kind: e.kind || 'normal', color: e.color || '#4ade80', shield: e.shield || 0,
+        text: '', done: 0, next: '', input: ''
+      };
+      if (e.sequence && e.chars && e.chars.length) {
+        t.text = e.chars.join('');
+        // done 按「已完成元素的字符数」累加，兼容整词元素
+        var d = 0;
+        for (var i = 0; i < e.seqIndex && i < e.chars.length; i++) d += String(e.chars[i]).length;
+        t.done = d;
+        t.next = String(e.sequence[e.seqIndex] || '');
+        t.input = t.next;
+      } else {
+        t.text = String(e.text || '');
+        t.done = 0;
+        t.next = t.text;
+        // 单字符怪点一下等于敲这个字；多字符（单词章节）整串发送
+        t.input = t.text.length > 1 ? t.text : t.text.charAt(0);
+      }
+      if (t.text) rows.push(t);
+    });
+    var rank = function (k) { return k === 'boss' ? 0 : (k === 'elite' || k === 'sequence') ? 1 : 2; };
+    rows.sort(function (a, b) {
+      var r = rank(a.kind) - rank(b.kind);
+      return r !== 0 ? r : (a.uid - b.uid);
+    });
+    return rows.slice(0, 10);
+  };
+
+  Engine.prototype._updateTargets = function () {
+    var list = this._buildTargets();
+    this.targets = list;
+    var sig = '';
+    for (var i = 0; i < list.length; i++) {
+      sig += String(list[i].kind).charAt(0) + list[i].text + ':' + list[i].done + ':' + list[i].input + '|';
+    }
+    if (sig !== this._targetSig) {
+      this._targetSig = sig;
+      this._emit('targets', { targets: list });
+    }
   };
 
   // ---------- 结算 ----------
   Engine.prototype._gameOver = function (win) {
     this.state = 'result';
+    this.player.exitT = win ? 0 : null;   // v10：胜利才飞出
     this.audio[win ? 'win' : 'fail']();
     var self = this;
     // 结算前最后一批粒子
@@ -1372,6 +1593,7 @@
   // ---------- 渲染 ----------
   Engine.prototype._draw = function () {
     var ctx = this.ctx;
+    var self = this;
     var dpr = global.devicePixelRatio || 1;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     // 背景
@@ -1394,6 +1616,8 @@
 
     // 星空背景
     this._drawStars(ctx);
+    // v10：掉落装备光柱画在实体后面，形成「从天而降」的纵深
+    this.powerups.forEach(function (pu) { self._drawPowerupBeam(ctx, pu); });
 
     // 实体
     this.bullets.forEach(function (b) { b.draw(ctx); });
@@ -1408,21 +1632,8 @@
       ctx.beginPath(); ctx.arc(eb.x - 1, eb.y - 1, 1.5, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     });
-    this.powerups.forEach(function (pu) {
-      ctx.save();
-      var pulse = 0.8 + Math.sin(pu.t * 6) * 0.2;
-      ctx.globalAlpha = pulse;
-      ctx.fillStyle = '#fbbf24';
-      ctx.shadowColor = '#fde047'; ctx.shadowBlur = 14;
-      ctx.fillRect(pu.x - 9, pu.y - 9, 18, 18);
-      ctx.fillStyle = '#1c1917';
-      ctx.font = 'bold 15px system-ui, sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.shadowBlur = 0;
-      ctx.fillText('P', pu.x, pu.y + 1);
-      ctx.restore();
-    });
-    this.enemies.forEach(function (e) { e.draw(ctx); });
+    this.powerups.forEach(function (pu) { self._drawPowerupItem(ctx, pu); });
+    this.enemies.forEach(function (e) { e.draw(ctx, self.showChar); });
     this.lightnings.forEach(function (l) { l.draw(ctx); });
     this.particles.forEach(function (p) { p.draw(ctx); });
     // v9：冲击波环 + Pixelfx 像素爆炸（画在粒子之上、玩家之下，不遮字）
@@ -1432,13 +1643,15 @@
       ctx.globalAlpha = a * 0.85;
       ctx.strokeStyle = a > 0.5 ? '#fff' : rr.color;
       ctx.lineWidth = 1 + a * 2.5;
-      ctx.beginPath(); ctx.arc(rr.x, rr.y, rr.r, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(rr.x, rr.y, Math.max(0, rr.r), 0, Math.PI * 2); ctx.stroke();
     }
     ctx.globalAlpha = 1;
     if (this.pixelFx) this.pixelFx.draw(ctx);
     this._drawPlayer(ctx);
     this._drawBattlePets(ctx);
     this.floats.forEach(function (f) { f.draw(ctx); });
+    // v10：机下目标输入栏（1-2 行，画在最上层，不遮战机）
+    this._drawDock(ctx);
 
     // 底线警示
     var killY = this.H * T.killZoneRatio;
@@ -1467,6 +1680,218 @@
       for (var sy0 = 0; sy0 < this.canvas.height; sy0 += 3) ctx.fillRect(0, sy0, this.canvas.width, 1);
     }
     ctx.globalAlpha = 1;
+  };
+
+  // v10：掉落装备光柱（暗黑式「一道光下来」），大掉落更宽更亮
+  Engine.prototype._drawPowerupBeam = function (ctx, pu) {
+    var top = Math.max(0, pu.y - 340);
+    var h = pu.y - top;
+    if (h < 8) return;
+    var col = pu.big ? '253,224,71' : '251,191,36';
+    var g = ctx.createLinearGradient(0, top, 0, pu.y);
+    g.addColorStop(0, 'rgba(' + col + ',0)');
+    g.addColorStop(0.55, 'rgba(' + col + ',0.05)');
+    g.addColorStop(1, 'rgba(' + col + ',0.3)');
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    var w = (pu.big ? 26 : 18) * (0.88 + Math.sin(pu.t * 7 + pu.seed) * 0.12);
+    // 外层柔光
+    ctx.globalAlpha = 0.1;
+    ctx.fillStyle = 'rgba(' + col + ',1)';
+    ctx.fillRect(pu.x - w, top, w * 2, h);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = g;
+    ctx.fillRect(pu.x - w / 2, top, w, h);
+    // 内芯白线 + 向下流动的能量条纹
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.fillRect(pu.x - 1.5, top, 3, h);
+    for (var gi = 0; gi < 3; gi++) {
+      var gy = pu.y - ((pu.t * 120 + gi * (h / 3)) % h);
+      ctx.globalAlpha = 0.5 - gi * 0.12;
+      ctx.fillRect(pu.x - 1, gy, 2, 14);
+    }
+    // 底部落点光斑
+    var spot = ctx.createRadialGradient(pu.x, pu.y, 2, pu.x, pu.y, pu.big ? 44 : 32);
+    spot.addColorStop(0, 'rgba(253,224,71,0.3)');
+    spot.addColorStop(1, 'rgba(251,191,36,0)');
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = spot;
+    ctx.beginPath(); ctx.arc(pu.x, pu.y, pu.big ? 44 : 32, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  };
+
+  // v10：掉落物本体（旋转虚线环 + 菱形宝石 + 环绕火花）
+  Engine.prototype._drawPowerupItem = function (ctx, pu) {
+    var bob = Math.sin(pu.t * 3 + pu.seed) * 3;
+    var main = pu.big ? '#fde047' : '#fbbf24';
+    ctx.save();
+    ctx.translate(pu.x, pu.y + bob);
+    var pulse = 0.72 + Math.sin(pu.t * 6 + pu.seed) * 0.28;
+    // 外光晕
+    var halo = ctx.createRadialGradient(0, 0, 2, 0, 0, pu.big ? 30 : 24);
+    halo.addColorStop(0, 'rgba(253,224,71,' + (0.5 * pulse).toFixed(3) + ')');
+    halo.addColorStop(1, 'rgba(251,191,36,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(0, 0, pu.big ? 30 : 24, 0, Math.PI * 2); ctx.fill();
+    // 旋转虚线环
+    ctx.save();
+    ctx.rotate(pu.t * 1.6);
+    ctx.strokeStyle = 'rgba(253,224,71,' + (0.5 + pulse * 0.35).toFixed(3) + ')';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    // 菱形宝石
+    ctx.beginPath();
+    ctx.moveTo(0, -11); ctx.lineTo(9, 0); ctx.lineTo(0, 11); ctx.lineTo(-9, 0); ctx.closePath();
+    var gg = ctx.createLinearGradient(0, -11, 0, 11);
+    gg.addColorStop(0, '#fff7cc');
+    gg.addColorStop(0.45, main);
+    gg.addColorStop(1, pu.big ? '#f59e0b' : '#b45309');
+    ctx.fillStyle = gg;
+    ctx.shadowColor = main; ctx.shadowBlur = 16;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#3b1d02';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('P', 0, 1);
+    // 环绕火花
+    for (var i = 0; i < 3; i++) {
+      var a = pu.t * 2.6 + i * Math.PI * 2 / 3;
+      var rr = 17 + Math.sin(pu.t * 5 + i) * 2;
+      ctx.globalAlpha = 0.5 + Math.sin(pu.t * 7 + i) * 0.3;
+      ctx.fillStyle = '#fff7cc';
+      ctx.beginPath(); ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr * 0.7, 1.6, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  // v10：机下目标输入栏。1-2 行字符块，已输入变绿划线、下一个金色高亮；
+  // 点击/触摸字符块等价于输入，Web 与三端共用同一套绘制。
+  Engine.prototype._drawDock = function (ctx) {
+    var list = this.targets || [];
+    this._dockRects = [];
+    if (!list.length || this.state !== 'playing') return;
+    var W = this.W, H = this.H;
+    var chipH = 27, gap = 6, rowGap = 4;
+    var font = 'bold 15px "SF Mono", Consolas, "Courier New", monospace';
+    var self = this;
+
+    function rr(x, y, w, h, r) {
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+      else ctx.rect(x, y, w, h);
+    }
+
+    ctx.save();
+    ctx.font = font;
+    var unit = Math.max(8, ctx.measureText('0').width);
+    var maxW = W - 20;
+    var chips = [];
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i];
+      var badge = t.kind === 'boss' ? 'BOSS' : (t.kind === 'elite' || t.kind === 'sequence') ? 'SEQ' : '';
+      var badgeW = badge ? 26 : 0;
+      var cw = Math.min(12 + badgeW + t.text.length * unit + 6, maxW);
+      chips.push({ t: t, w: cw, badge: badge, badgeW: badgeW });
+    }
+    // 贪心分两行，放不下就丢弃多余目标（最多 10 个，实际很少溢）
+    var rows = [[], []];
+    var rowW = [0, 0];
+    var r = 0;
+    for (var ci = 0; ci < chips.length; ci++) {
+      var need = chips[ci].w + (rowW[r] > 0 ? gap : 0);
+      if (rowW[r] + need > maxW) {
+        if (r === 0) { r = 1; need = chips[ci].w; }
+        else break;
+      }
+      rows[r].push(chips[ci]);
+      rowW[r] += need;
+    }
+
+    // 底部渐变（不是模糊框，只是让字符在云层上更清楚）
+    var bg = ctx.createLinearGradient(0, H - 92, 0, H);
+    bg.addColorStop(0, 'rgba(4,6,18,0)');
+    bg.addColorStop(1, 'rgba(4,6,18,0.6)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, H - 92, W, 92);
+
+    var totalRows = rows[1].length ? 2 : 1;
+    var totalH = totalRows * chipH + (totalRows - 1) * rowGap;
+    var startY = H - 10 - totalH;
+
+    for (var ri = 0; ri < totalRows; ri++) {
+      var row = rows[ri];
+      if (!row.length) continue;
+      var rw = 0;
+      for (var k = 0; k < row.length; k++) rw += row[k].w + (k ? gap : 0);
+      var x = (W - rw) / 2;
+      var y = startY + ri * (chipH + rowGap);
+      for (var j = 0; j < row.length; j++) {
+        var chip = row[j], tt = chip.t;
+        var boss = tt.kind === 'boss';
+        // 底 + 边框
+        ctx.fillStyle = 'rgba(6,10,24,0.84)';
+        ctx.strokeStyle = boss ? '#ff5a5a' : tt.color;
+        ctx.lineWidth = boss ? 1.6 : 1.1;
+        if (boss) { ctx.shadowColor = '#ff5a5a'; ctx.shadowBlur = 10; }
+        rr(x, y, chip.w, chipH, 6);
+        ctx.fill(); ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        var cx = x + 7;
+        var cy = y + chipH / 2;
+        if (chip.badge) {
+          ctx.fillStyle = boss ? '#ff5a5a' : '#fbbf24';
+          ctx.font = 'bold 8px system-ui, sans-serif';
+          ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+          ctx.fillText(chip.badge, cx, cy + 0.5);
+          cx += chip.badgeW;
+        }
+        var text = tt.text;
+        var doneEnd = Math.min(text.length, tt.done);
+        var nextEnd = Math.min(text.length, tt.done + Math.max(1, (tt.next || '').length));
+        if (doneEnd >= text.length) nextEnd = doneEnd;
+
+        // 高亮框：下一个要输入的字符（可能是一整词）
+        if (nextEnd > doneEnd) {
+          var bx = cx + doneEnd * unit - 2;
+          var bw2 = (nextEnd - doneEnd) * unit + 4;
+          var pulse = 0.16 + (Math.sin(self.time * 6 + j) * 0.5 + 0.5) * 0.14;
+          ctx.fillStyle = 'rgba(253,224,71,' + pulse.toFixed(3) + ')';
+          ctx.strokeStyle = 'rgba(253,224,71,0.85)';
+          ctx.lineWidth = 1;
+          rr(bx, y + 4, bw2, chipH - 8, 4);
+          ctx.fill(); ctx.stroke();
+        }
+        // 字符
+        ctx.font = font;
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        for (var si = 0; si < text.length; si++) {
+          var chx = cx + si * unit;
+          if (si < doneEnd) {
+            ctx.fillStyle = 'rgba(74,222,128,0.55)';
+            ctx.fillText(text.charAt(si), chx, cy + 1);
+            ctx.strokeStyle = 'rgba(74,222,128,0.55)';
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(chx, cy + 1); ctx.lineTo(chx + unit * 0.9, cy + 1); ctx.stroke();
+          } else if (si < nextEnd) {
+            ctx.fillStyle = '#fde047';
+            ctx.fillText(text.charAt(si), chx, cy + 1);
+          } else {
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillText(text.charAt(si), chx, cy + 1);
+          }
+        }
+        this._dockRects.push({ x: x, y: y, w: chip.w, h: chipH, key: tt.input, uid: tt.uid });
+        x += chip.w + gap;
+      }
+    }
+    ctx.restore();
   };
 
   // v9：三层视差卷轴。远星最慢、中云次之、近地形最快，营造经典打飞机的纵深。
@@ -1505,15 +1930,23 @@
 
   Engine.prototype._drawPlayer = function (ctx) {
     var p = this.player;
+    // v10：飞入偏移（开局从屏幕下方升上来）
+    var off = 0;
+    if (p.enter < 1) {
+      var k = 1 - Math.pow(1 - p.enter, 3);
+      off = (1 - k) * (this.H - this.baseY + 110);
+    }
+    var py = p.y + off;
     ctx.save();
     if (p.invincible > 0 && Math.floor(this.time * 12) % 2 === 0) ctx.globalAlpha = 0.4;
-    // v9：像素战机 + 像素尾焰，替代原来的矢量三角机
+    ctx.translate(p.x, py);
+    ctx.rotate(p.tilt || 0);
+    // v9：像素战机 + 像素尾焰；v10 加侧倾与飞出姿态
     if (TS.PixelArt) {
-      TS.PixelArt.flame(ctx, p.x, p.y + 10, this.time, '#fb923c');
-      TS.PixelArt.draw(ctx, 'ship', p.x, p.y, 2.1);
+      var boost = p.exitT !== null ? Math.min(3, 1 + p.exitT * 2) : 1;
+      TS.PixelArt.flame(ctx, 0, 10, this.time * boost, '#fb923c');
+      TS.PixelArt.draw(ctx, 'ship', 0, 0, 2.1);
     } else {
-      // 降级：原来的矢量机
-      ctx.translate(p.x, p.y);
       var flame = 10 + Math.sin(this.time * 20) * 4;
       ctx.fillStyle = '#f59e0b';
       ctx.beginPath();

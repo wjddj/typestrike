@@ -101,7 +101,7 @@
       if (self.screen === 'game') {
         // 游戏中：点候选字符按钮或移动飞机
         var hit = self._hitCandidate(p.x, p.y);
-        if (hit) { self.engine.typeChar(hit); return; }
+        if (hit) { self.engine.typeChar(hit.key, hit.uid); return; }
         self._movePlane(p.x);
       } else {
         self._clickButton(p.x, p.y);
@@ -127,15 +127,16 @@
     this.engine.player.x = Math.max(24, Math.min(this.engine.W - 24, lx));
   };
 
+  // v10：机下目标栏由引擎绘制，这里把触摸坐标换算成逻辑坐标后命中字符块
   MiniApp.prototype._hitCandidate = function (x, y) {
-    if (!this.candidates) return null;
-    var n = Math.min(this.candidates.length, 12);
-    var by = this.canvas.height - 70;
-    if (y < by - 30 || y > by + 30) return null;
-    var totalW = n * 60;
-    var startX = (this.canvas.width - totalW) / 2;
-    var idx = Math.floor((x - startX) / 60);
-    if (idx >= 0 && idx < n) return this.candidates[idx];
+    var e = this.engine;
+    if (!e || !e._dockRects || !e._dockRects.length) return null;
+    var lx = x * (e.W / this.canvas.width);
+    var ly = y * (e.H / this.canvas.height);
+    for (var i = 0; i < e._dockRects.length; i++) {
+      var r = e._dockRects[i];
+      if (lx >= r.x && lx <= r.x + r.w && ly >= r.y && ly <= r.y + r.h) return r;
+    }
     return null;
   };
 
@@ -727,25 +728,24 @@
       ctx.font = 'bold 20px system-ui, sans-serif';
       ctx.fillText('COMBO ×' + e.combo, W - 16, 16);
     }
-    // 候选字符按钮（移动端核心操作）
-    if (this.candidates && this.candidates.length) {
-      var n = Math.min(this.candidates.length, 12);
-      var bw = 52, gap = 6;
-      var totalW = n * bw + (n - 1) * gap;
-      var startX = (W - totalW) / 2;
-      var by = H - 92;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      for (var i = 0; i < n; i++) {
-        var bx = startX + i * (bw + gap);
-        ctx.fillStyle = 'rgba(8,145,178,0.35)';
-        ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.roundRect ? ctx.roundRect(bx, by, bw, bw, 10) : ctx.rect(bx, by, bw, bw);
-        ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#fff'; ctx.font = 'bold 18px system-ui, sans-serif';
-        ctx.fillText(this.candidates[i], bx + bw / 2, by + bw / 2);
-      }
-    }
+    // v10：字符显隐开关（与 Web 端按钮同义）
+    var vx = W - 104, vy = 80, vw = 88, vh = 28;
+    ctx.fillStyle = 'rgba(15,23,42,0.55)';
+    ctx.strokeStyle = e.showChar ? '#94a3b8' : '#fbbf24';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(vx, vy, vw, vh, 7);
+    else ctx.rect(vx, vy, vw, vh);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = e.showChar ? '#cbd5e1' : '#fde047';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(e.showChar ? '字 显' : '字 隐', vx + vw / 2, vy + vh / 2);
+    this.buttons.push({
+      label: '', x: vx, y: vy, w: vw, h: vh, style: 'normal', silent: true,
+      action: function () { self.engine.setCharVisible(!self.engine.showChar); }
+    });
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     // toast
     if (this._toastMsg && Date.now() < this._toastUntil) {
       ctx.textAlign = 'center';

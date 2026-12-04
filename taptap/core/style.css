@@ -133,16 +133,17 @@ html, body {
   display: flex; justify-content: space-between; align-items: flex-start;
   padding: 14px 16px; pointer-events: none;
 }
+/* v10：顶部 HUD 改透明框（用户要求去掉模糊底板），只留文字阴影保证可读 */
 .ts-hud-left { display: flex; flex-direction: column; gap: 4px;
   padding: 6px 10px; border-radius: 10px;
-  background: rgba(10, 14, 39, 0.46); backdrop-filter: blur(3px);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
+  background: transparent; backdrop-filter: none;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 1), 0 0 10px rgba(0, 0, 0, 0.7); }
 .ts-hud-score { font-size: 30px; font-weight: 900; color: #fff; text-shadow: 0 0 12px var(--ts-cyan); }
 .ts-hud-info { font-size: 11px; color: var(--ts-dim); }
 .ts-hud-right { display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   padding: 6px 10px; border-radius: 10px;
-  background: rgba(10, 14, 39, 0.46); backdrop-filter: blur(3px);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
+  background: transparent; backdrop-filter: none;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 1), 0 0 10px rgba(0, 0, 0, 0.7); }
 #ts-combo {
   font-size: 18px; font-weight: 800; color: var(--ts-cyan);
   text-shadow: 0 0 10px var(--ts-cyan); transition: transform 0.1s;
@@ -248,7 +249,7 @@ html, body {
 
 /* ---------- Toast ---------- */
 #ts-toast {
-  position: absolute; bottom: 80px; left: 50%; transform: translateX(-50%) translateY(20px);
+  position: absolute; bottom: 24%; left: 50%; transform: translateX(-50%) translateY(20px);
   background: rgba(8, 145, 178, 0.9); color: #fff;
   padding: 11px 20px; border-radius: 20px; font-size: 13px;
   opacity: 0; pointer-events: none; transition: all 0.25s; z-index: 50;
@@ -746,3 +747,16 @@ html, body {
 .ts-bomb-btn:active:not(:disabled) { transform: scale(.94); }
 .ts-bomb-btn.cooling { opacity: .42; cursor: not-allowed; filter: grayscale(.6); }
 .ts-metric.power { color: #fbbf24; text-shadow: 0 0 8px rgba(251,191,36,.5); }
+
+/* v10：字符显隐按钮（与炸弹按钮同风格，隐藏态变金色） */
+.ts-char-btn {
+  padding: 4px 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, .45);
+  background: rgba(15, 23, 42, .28);
+  color: #cbd5e1; font-size: 12px; font-weight: 700;
+  text-shadow: 0 1px 3px rgba(0,0,0,.7);
+  transition: transform .1s, filter .15s, color .15s, border-color .15s;
+}
+.ts-char-btn:hover { filter: brightness(1.3); transform: translateY(-1px); }
+.ts-char-btn:active { transform: scale(.94); }
+.ts-char-btn.hidden-mode { color: #fde047; border-color: rgba(251,191,36,.7); }
