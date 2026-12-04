@@ -172,12 +172,27 @@ try {
     const hits = C.enemyHits(0, lv, 1);
     const rate = C.autoFireRate(lv);
     const ttk = hits / rate;
-    ok('Lv' + lv + ' TTK 落在 2.0~3.2s（实测 ' + ttk.toFixed(2) + 's）', ttk >= 2 && ttk <= 3.2);
+    // v8：撤交战线后改用血/防挡自动射击，TTK 允许随等级温和上升到 4.2s
+    ok('Lv' + lv + ' TTK 落在 2.0~4.2s（实测 ' + ttk.toFixed(2) + 's）', ttk >= 2 && ttk <= 4.2);
   });
   ok('射速随等级提升', C.autoFireRate(30) > C.autoFireRate(1));
   ok('射速有上限', C.autoFireRate(99) <= C.BALANCE.autoFireMax + 1e-9);
   ok('后期章节怪更硬', C.enemyHits(0, 1, 7) > C.enemyHits(0, 1, 1));
   ok('后期关卡怪更硬', C.enemyHits(0, 60, 7) > C.enemyHits(0, 1, 1));
+
+  console.log('== v8 血量与防御（撤交战线） ==');
+  ok('Lv1 第1章血量 = 60', C.enemyHp(1, 1) === 60);
+  ok('Lv1 第1章防御 = 1', C.enemyDef(1, 1) === 1);
+  ok('防御降低单发伤害', C.bulletDamage(C.enemyDef(1, 1)) < C.BALANCE.bulletDamage);
+  ok('血量随等级增长', C.enemyHp(60, 1) > C.enemyHp(1, 1));
+  ok('血量随章节增长', C.enemyHp(1, 7) > C.enemyHp(1, 1));
+  ok('防御随等级增长', C.enemyDef(60, 1) > C.enemyDef(1, 1));
+  ok('防御随章节增长', C.enemyDef(1, 7) > C.enemyDef(1, 1));
+  ok('伤害被防御压到最低 1', C.bulletDamage(999) === 1);
+  ok('hitsNeeded = ceil(血 / 伤害)',
+    C.hitsNeeded(1, 1) === Math.ceil(C.enemyHp(1, 1) / C.bulletDamage(C.enemyDef(1, 1))));
+  ok('enemyHits 兼容返回 hitsNeeded', C.enemyHits(0, 30, 3) === C.hitsNeeded(30, 3));
+  ok('不再需要交战线字段（保留兼容但为 0 用途）', C.TUNING.engageRatio === 0.30);
 
   console.log('== 宠物：合成 ==');
   p = {}; Pet.ensure(p);

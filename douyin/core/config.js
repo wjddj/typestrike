@@ -80,26 +80,53 @@
     autoFireBase: 2.2,       // Lv.1 自动射速（发/秒）
     autoFirePerLevel: 0.02,  // 每级 +2%
     autoFireMax: 4.5,        // 射速上限（发/秒）
-    enemyHpBase: 5,          // Lv.1 第 1 章 普通怪需要的子弹数
-    enemyHpPerLevel: 0.028,  // 每级 +2.8%
-    chapterHpStep: 0.06,     // 每章 +6%
+    bulletDamage: 10,        // 每发自动子弹的基础伤害（防御按点数减伤）
+    enemyHpBase: 60,         // Lv.1 第 1 章 普通怪的血量（点数）
+    enemyHpPerLevel: 0.02,   // 每级 +2%
+    chapterHpStep: 0.05,     // 每章 +5%
+    enemyDefBase: 1,         // Lv.1 第 1 章 普通怪的防御（每发减伤点数）
+    enemyDefPerLevel: 0.02,  // 每级 +0.02 点防御
+    chapterDefStep: 0.2,     // 每章 +0.2 点防御
     eliteHpMul: 2.0,         // 序列精英是普通怪的几倍血
     bossHpMul: 3.0,          // Boss 再乘
-    note: 'TTK 恒定是核心：射速涨多少，血量就按比例涨多少'
+    note: 'v8：撤掉交战线，改用「血量+防御」挡住自动射击；TTK 随等级温和上升，打字必杀仍秒杀'
   };
 
-  // 由等级 + 章节算出本局的怪血量（子弹数）与射速，HUD 直接显示这两个数
+  // 由等级 + 章节算出本局「多少发自动子弹能打掉一只怪」（v6 起的 HUD 数值）。
+  // v8 起内部改走「血量 ÷ (单发伤害 − 防御)」，base 参数保留兼容旧调用但不再使用。
   function enemyHits(base, level, chapterId, bal) {
-    var b = bal || BALANCE;
-    var lv = Math.max(1, level || 1);
-    var ch = Math.max(1, chapterId || 1);
-    var mul = (1 + (lv - 1) * b.enemyHpPerLevel) * (1 + (ch - 1) * b.chapterHpStep);
-    return Math.max(2, Math.round((base || b.enemyHpBase) * mul));
+    return hitsNeeded(level, chapterId, bal);
   }
   function autoFireRate(level, bal) {
     var b = bal || BALANCE;
     var lv = Math.max(1, level || 1);
     return Math.min(b.autoFireMax, b.autoFireBase * (1 + (lv - 1) * b.autoFirePerLevel));
+  }
+
+  // v8：血量（点数）与防御（每发减伤点数）分开成长，HUD 两个都显示。
+  // 防御只减自动子弹伤害，输入发射（字弹）无视防御直接秒杀，保住打字的核心地位。
+  function enemyHp(level, chapterId, bal) {
+    var b = bal || BALANCE;
+    var lv = Math.max(1, level || 1), ch = Math.max(1, chapterId || 1);
+    var mul = (1 + (lv - 1) * b.enemyHpPerLevel) * (1 + (ch - 1) * b.chapterHpStep);
+    return Math.max(10, Math.round((b.enemyHpBase || 60) * mul));
+  }
+  function enemyDef(level, chapterId, bal) {
+    var b = bal || BALANCE;
+    var lv = Math.max(1, level || 1), ch = Math.max(1, chapterId || 1);
+    var d = (b.enemyDefBase || 0) + (lv - 1) * b.enemyDefPerLevel + (ch - 1) * b.chapterDefStep;
+    return Math.max(0, Math.round(d * 10) / 10);
+  }
+  // 每发自动子弹的实际伤害：防御最多把伤害压到 1，防止后期完全打不动
+  function bulletDamage(def, bal) {
+    var b = bal || BALANCE;
+    return Math.max(1, Math.round((b.bulletDamage || 10) - (def || 0)));
+  }
+  // 兼容 v6 的 enemyHits：换成「多少发子弹能打掉」，供 HUD 的 TTK 与测试继续使用
+  function hitsNeeded(level, chapterId, bal) {
+    var hp = enemyHp(level, chapterId, bal);
+    var dmg = bulletDamage(enemyDef(level, chapterId, bal), bal);
+    return Math.max(1, Math.ceil(hp / dmg));
   }
 
   // 玩家能力档位（只作设计依据与自检，不参与运行时计算）
@@ -170,9 +197,13 @@
     DIFFICULTY: DIFFICULTY,
     BALANCE: BALANCE,
     enemyHits: enemyHits,
+    enemyHp: enemyHp,
+    enemyDef: enemyDef,
+    bulletDamage: bulletDamage,
+    hitsNeeded: hitsNeeded,
     autoFireRate: autoFireRate,
     PLAYER_PROFILE: PLAYER_PROFILE,
-    BALANCE_VERSION: 'v6-2026-12-04',
+    BALANCE_VERSION: 'v8-2026-12-04',
     CHAR_SETS: CHAR_SETS,
     CHAPTERS: CHAPTERS,
     LEVELS_PER_CHAPTER: LEVELS_PER_CHAPTER,

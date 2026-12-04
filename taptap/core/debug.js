@@ -23,10 +23,17 @@
   var hasDom = typeof document !== 'undefined' && !!document.body;
 
   var CSS = [
-    '.dbg-fab{position:fixed;right:10px;bottom:150px;z-index:9998;width:42px;height:42px;border-radius:50%;',
-    'border:1px solid rgba(125,211,252,.45);background:rgba(10,16,36,.86);color:#7dd3fc;font-size:17px;',
-    'line-height:1;cursor:pointer;backdrop-filter:blur(6px);box-shadow:0 6px 18px rgba(0,0,0,.45);}',
+    '.dbg-fab{position:fixed;right:12px;bottom:14px;z-index:9998;height:40px;padding:0 14px;border-radius:20px;',
+    'border:1px solid rgba(125,211,252,.65);background:linear-gradient(135deg,rgba(14,165,233,.95),rgba(79,70,229,.95));',
+    'color:#fff;font-size:13px;font-weight:800;letter-spacing:.5px;line-height:1;cursor:pointer;',
+    'backdrop-filter:blur(6px);box-shadow:0 6px 20px rgba(56,189,248,.4);}',
     '.dbg-fab:active{transform:scale(.94);}',
+    '.dbg-live{margin:8px 0 4px;padding:8px 10px;border-radius:8px;border:1px solid rgba(34,211,238,.3);',
+    'background:linear-gradient(90deg,rgba(34,211,238,.10),rgba(59,130,246,.05));}',
+    '.dbg-live b{display:block;color:#67e8f9;font-size:10px;letter-spacing:1px;margin-bottom:5px;}',
+    '.dbg-live-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px;}',
+    '.dbg-live-grid span{color:#cbd5e1;font-size:11px;}',
+    '.dbg-live-grid em{color:#fbbf24;font-style:normal;font-weight:700;}',
     '.dbg-panel{position:fixed;top:0;right:0;bottom:0;width:min(420px,96vw);z-index:9999;display:none;',
     'flex-direction:column;background:rgba(8,12,28,.97);border-left:1px solid rgba(125,211,252,.3);',
     'color:#dbeafe;font:12px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:-8px 0 32px rgba(0,0,0,.55);}',
@@ -66,7 +73,9 @@
     _panel: null,
     _fab: null,
     _origin: [],       // 首次打开时的数值快照，用于重置
-    _cur: null
+    _cur: null,
+    _readout: null,    // 业务注册的实时读数渲染函数
+    _live: null
   };
 
   function el(tag, cls, text) {
@@ -90,8 +99,8 @@
       s.textContent = CSS;
       document.head.appendChild(s);
     }
-    // 悬浮按钮
-    Debug._fab = el('button', 'dbg-fab', '⚙');
+    // 悬浮按钮（v8：带文字，用户反馈小图标不好找）
+    Debug._fab = el('button', 'dbg-fab', '⚙ 调试');
     Debug._fab.title = '调试面板（' + Debug.hotkey + '）';
     Debug._fab.onclick = function () { Debug.toggle(); };
     document.body.appendChild(Debug._fab);
@@ -140,6 +149,22 @@
     return Debug;
   };
 
+  // 注册面板顶部的实时读数：fn 返回 { '标签': 值, ... } 或 HTML 字符串
+  Debug.readout = function (fn) {
+    // 不传参数时不覆盖已注册函数：避免业务代码误把 readout 当「刷新」调用
+    if (arguments.length) Debug._readout = typeof fn === 'function' ? fn : null;
+    if (Debug._built) Debug.readoutRefresh();
+    return Debug;
+  };
+  Debug.readoutRefresh = function () {
+    if (!Debug._live || !Debug._readout) return;
+    var data = Debug._readout();
+    if (typeof data === 'string') Debug._live.innerHTML = data;
+    else Debug._live.innerHTML = Object.keys(data).map(function (k) {
+      return '<span>' + k + ' <em>' + data[k] + '</em></span>';
+    }).join('');
+  };
+
   // 开始一个新分组
   Debug.group = function (name) {
     var g = { name: name, items: [] };
@@ -167,6 +192,14 @@
     var body = Debug._panel.querySelector('#dbg-body');
     body.innerHTML = '';
     Debug._origin = [];
+
+    if (Debug._readout) {
+      var live = el('div', 'dbg-live');
+      live.appendChild(el('b', null, '实时数值（随滑块更新）'));
+      Debug._live = el('div', 'dbg-live-grid');
+      live.appendChild(Debug._live);
+      body.appendChild(live);
+    }
 
     Debug.groups.forEach(function (g) {
       var sec = el('div', 'dbg-sec');
@@ -223,6 +256,7 @@
       '提示：拖动即时生效，「快照」把当前数值复制成 JSON 方便写回代码；「重置」回到打开面板时的值。');
     body.appendChild(note);
     Debug.sync();
+    Debug.readoutRefresh();
   };
 
   // 把对象当前值同步回控件
@@ -247,6 +281,7 @@
         if (num && document.activeElement !== num) num.value = (+(+v).toFixed(it.digits));
       });
     });
+    Debug.readoutRefresh();
   };
 
   Debug.reset = function () {

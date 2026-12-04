@@ -63,9 +63,9 @@ try {
     e.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: TS.config.CHAR_SETS.digit, mode: 'level' });
     return e;
   }
-  // v5：敌人必须落到交战线之下才能被击中，测试里把怪手动放到线下
+  // v8：交战线已取消，怪一出现就能打；dropIn 保留为「把怪放到屏幕中下方」的测试helper
   function dropIn(engine, y) {
-    engine.enemies.forEach(en => { en.y = (y === undefined ? engine.engageY + 80 : y); });
+    engine.enemies.forEach(en => { en.y = (y === undefined ? engine.H * 0.45 : y); });
     return engine.enemies[engine.enemies.length - 1];
   }
 
@@ -83,11 +83,12 @@ try {
   const fresh = e.enemies[0];
   e._shootTimer = 0;
   e._update(0.2);
-  eq('怪还在交战线之上时不空放子弹', e.bullets.length, 0);
-  fresh.y = e.engageY + 40;
+  // v8：不再要求落到交战线，刚出生的怪也会被引擎锁定开火
+  ok('自动模式对刚出现的怪也开火', e.bullets.length > 0);
+  fresh.y = e.H * 0.45;
   e._shootTimer = 0;
   e._update(0.2);
-  ok('自动模式产生子弹', e.bullets.length > 0);
+  ok('自动模式持续产生子弹', e.bullets.length > 0);
   e.setFireMode('input');
   e.bullets = [];
   e._update(0.5);
@@ -252,8 +253,8 @@ try {
   ok('最近序列怪被重置', nearSeq.seqIndex === 0 && nearSeq.wrongShield === 1);
   ok('较远序列怪不受牵连', far.seqIndex === 1 && far.wrongShield === 0);
 
-  // ---------- v5：交战线与生成节奏 ----------
-  console.log('== 交战线：没落下来打不掉 ==');
+  // ---------- v8：取消交战线，改用血/防 ----------
+  console.log('== v8：刚出现就能打（交战线已取消） ==');
   let g = newEngine();
   g.setFireMode('input');
   g.enemies = [];
@@ -261,32 +262,28 @@ try {
   const unborn = g.enemies[0];
   unborn.text = '4';
   unborn.sequence = null;
+  unborn.y = -20;
   const killsBefore = g.kills;
-  g.combo = 4;
+  ok('刚出现的怪可点击命中', g.hitTestAt(unborn.x, unborn.y) !== null);
   g.typeChar('4');
-  eq('空中的字不会被输入秒杀', g.kills, killsBefore);
-  eq('未进射程不判 MISS（连击保留）', g.combo, 4);
-  ok('未进射程不响应点击', g.hitTestAt(unborn.x, unborn.y) === null);
-  eq('交战线按设计比例落地', Math.round(g.engageY),
-    Math.round(g.H * TS.config.TUNING.engageRatio));
+  ok('空中的字也能秒杀（无交战线）', g.kills > killsBefore);
 
-  unborn.y = g.engageY - 1;
-  g.typeChar('4');
-  eq('差 1px 仍不可打', g.kills, killsBefore);
-  unborn.y = g.engageY;
-  g.typeChar('4');
-  ok('越过交战线即可秒杀', g.kills > killsBefore);
-
-  console.log('== 交战线：自动子弹不隔空咬人 ==');
-  let g2 = newEngine();
-  g2.enemies = [];
-  g2._spawnEnemy();
-  const airborne = g2.enemies[0];
-  airborne.y = -20;
-  g2._shootTimer = 0;
-  for (let i = 0; i < 20; i++) g2._update(0.04);
-  eq('空中目标不吸引子弹', g2.bullets.length, 0);
-  ok('空中目标不掉血', !airborne.dead && airborne.bulletHits === 0);
+  console.log('== v8：血量/防御/单发伤害 ==');
+  const v8 = newEngine();
+  const lv1Hp = TS.config.enemyHp(1, 1);
+  const lv1Def = TS.config.enemyDef(1, 1);
+  const perShot = TS.config.bulletDamage(lv1Def);
+  eq('Lv1 血量 = 60', v8.enemyHpPoints, lv1Hp);
+  eq('Lv1 防御 = 1', v8.enemyDefPoints, lv1Def);
+  eq('单发伤害 = 10 - 防御', v8.damagePerShot, perShot);
+  ok('HUD 同时带血/防/伤害', v8.metrics.hp === lv1Hp && v8.metrics.def === lv1Def && v8.metrics.damage === perShot);
+  eq('enemyHits 兼容 ceil(血/伤害)', v8.enemyHpHits, Math.ceil(lv1Hp / perShot));
+  let v8e = v8.enemies[0] || (v8._spawnEnemy(), v8.enemies[v8.enemies.length - 1]);
+  v8e.y = v8.H * 0.4;
+  const hpBefore = v8e.damageTaken || 0;
+  v8e.hp = lv1Hp; v8e.maxHp = lv1Hp; v8e.def = lv1Def; v8e.damagePerShot = perShot;
+  v8._update(0.016);
+  ok('敌人带 maxHp/def/damagePerShot', v8e.maxHp > 0 && v8e.def === lv1Def && v8e.damagePerShot === perShot);
 
   console.log('== 生成节奏与同屏上限 ==');
   let g3 = newEngine();
@@ -310,10 +307,10 @@ try {
   ['easy', 'normal', 'hard'].forEach(k => {
     const d = TS.config.DIFFICULTY[k];
     const speed = TS.config.TUNING.baseFallSpeed * d.fallSpeed;
-    const gate = 800 * TS.config.TUNING.engageRatio;
+    // v8：没有交战线，反应时间从画面顶部算起，难度差异体现在速度上
     const kill = 800 * TS.config.TUNING.killZoneRatio;
-    const react = (kill - gate) / speed;
-    ok(k + ' 从交战线到失败线约 3.2~8.5s（实测 ' + react.toFixed(1) + 's）', react >= 3.2 && react <= 8.5);
+    const react = kill / speed;
+    ok(k + ' 从顶部到失败线约 5~14s（实测 ' + react.toFixed(1) + 's）', react >= 5 && react <= 14);
     // 同屏数量 ≈ 存活时间 / 生成间隔，不应超过上限太多
     const lifetime = (kill + 30) / speed;
     const onScreen = lifetime / (d.spawnInterval / 1000);
@@ -355,6 +352,20 @@ try {
   console.log('== v6 关卡顺序解锁 ==');
   const g5 = newEngine();
   ok('第1章第1关默认解锁', TS.config.LEVELS_PER_CHAPTER === 5);
+
+  console.log('== v8 出战宠显示在玩家旁边 ==');
+  const gp = newEngine();
+  gp.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: TS.config.CHAR_SETS.digit,
+    mode: 'level', battlePets: [{ q: 2, level: 5, atk: 12, name: '鹿蜀' }, { q: 4, level: 8, atk: 20 }] });
+  eq('两只出战宠进入引擎', gp.battlePets.length, 2);
+  eq('宠物品质保留', gp.battlePets[0].q, 2);
+  ok('宠物绘制函数存在', typeof gp._drawBattlePets === 'function');
+  ok('宠物绘制不抛错', (function () { try { gp._drawBattlePets(gp.ctx); return true; } catch (x) { return false; } })());
+  ok('出战宠最多显示两只', (function () {
+    gp.start({ difficulty: TS.config.DIFFICULTY.easy, battlePets: [
+      { q: 0 }, { q: 1 }, { q: 2 }, { q: 3 }] });
+    return gp.battlePets.length === 2;
+  })());
 
 } catch (err) {
   fail++;

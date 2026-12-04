@@ -182,6 +182,7 @@
       else if (this.screen === 'spin') this._drawSpin(ctx, W, H);
       else if (this.screen === 'gear') this._drawGear(ctx, W, H);
       else if (this.screen === 'growth') this._drawGrowth(ctx, W, H);
+      else if (this.screen === 'debug') this._drawDebug(ctx, W, H);
       else if (this.screen === 'result') this._drawResult(ctx, W, H);
     }
   };
@@ -249,6 +250,8 @@
     this._button('✦  宠物养成', bx, y0 + (gap + bh) * i++, bw, bh, function () { self.screen = 'pets'; });
     this._button('◎  幸运转盘', bx, y0 + (gap + bh) * i++, bw, bh, function () { self.screen = 'spin'; }, 'gold');
     this._button('⚔ 装备  ▲ 成长  + 体力', bx, y0 + (gap + bh) * i++, bw, bh, function () { self.screen = 'gear'; });
+    // v8：调试入口（用户要求所有项目都要有可改数值的调试按钮）
+    this._button('⚙ 数值调试', bx, y0 + (gap + bh) * i++, bw, 38, function () { self.screen = 'debug'; });
     // 候选区清掉
     this.candidates = null;
     this.buttons.forEach(function (b) { self._drawButton(ctx, b); });
@@ -491,13 +494,26 @@
     return true;
   };
 
+  // v8：出战宠的展示信息（属性加成已在 playerStats.final 里）
+  MiniApp.prototype._battlePets = function () {
+    var p = this.profile, out = [];
+    (p.activePets || []).forEach(function (id) {
+      if (id == null) return;
+      var pet = (p.pets || []).filter(function (x) { return x.id === id; })[0];
+      if (!pet) return;
+      out.push({ q: pet.q, level: pet.level || 1, atk: (pet.stats && pet.stats.atk) || 0,
+        name: TS.Assets.petName(pet.q) });
+    });
+    return out.slice(0, 2);
+  };
+
   MiniApp.prototype._start = function (chapterId, diff) {
     if (!this._payStamina('level')) return;
     this.lastDiff = diff;
     this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(chapterId, this.selLevel || 0),
       mode: 'level', fireMode: this.fireMode, chapterId: chapterId,
       charStats: this.profile.playerStats ? this.profile.playerStats.final : null,
-      speakEnabled: !!this.profile.speakEnabled });
+      speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
 
   MiniApp.prototype._drawDaily = function (ctx, W, H) {
@@ -520,7 +536,7 @@
     this.lastDiff = diff;
     this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(7, 4),
       mode: 'daily', seed: CFG.dailySeed(), fireMode: this.fireMode,
-      speakEnabled: !!this.profile.speakEnabled });
+      speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
 
   MiniApp.prototype._startEndless = function () {
@@ -528,7 +544,7 @@
     this.engine.start({ difficulty: CFG.DIFFICULTY.hard,
       charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english),
       mode: 'endless', fireMode: this.fireMode,
-      speakEnabled: !!this.profile.speakEnabled });
+      speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
 
   MiniApp.prototype._toggleFireMode = function () {
@@ -599,6 +615,75 @@
     this.buttons.forEach(function (b) { this._drawButton(ctx, b); }, this);
   };
 
+  // v8 调试页：纯 Canvas 数值面板（小游戏端没有 DOM，走这套加减按钮）
+  MiniApp.prototype._debugFields = function () {
+    var B = CFG.BALANCE, T = CFG.TUNING, D = CFG.DIFFICULTY;
+    return [
+      { obj: T, key: 'baseFallSpeed', label: '基准掉落', step: 4, min: 20, max: 200 },
+      { obj: D.easy, key: 'spawnInterval', label: '简单刷怪间隔', step: 100, min: 300, max: 4000 },
+      { obj: B, key: 'bulletDamage', label: '单发伤害', step: 1, min: 1, max: 60 },
+      { obj: B, key: 'enemyHpBase', label: 'Lv1 血量', step: 5, min: 5, max: 300 },
+      { obj: B, key: 'enemyHpPerLevel', label: '每级血量', step: 0.002, min: 0, max: 0.15, digits: 3 },
+      { obj: B, key: 'enemyDefBase', label: 'Lv1 防御', step: 0.5, min: 0, max: 30, digits: 1 },
+      { obj: B, key: 'enemyDefPerLevel', label: '每级防御', step: 0.01, min: 0, max: 1, digits: 2 },
+      { obj: B, key: 'autoFireBase', label: 'Lv1 射速', step: 0.1, min: 0.5, max: 12, digits: 1 }
+    ];
+  };
+  MiniApp.prototype._debugApply = function () {
+    var e = this.engine;
+    if (!e) return;
+    var lv = (this.profile.playerStats && this.profile.playerStats.final && this.profile.playerStats.final.level) || 1;
+    var ch = e.chapterId || 1;
+    e.autoRate = CFG.autoFireRate(lv);
+    e.fireInterval = 1 / e.autoRate;
+    e.enemyHpHits = CFG.hitsNeeded(lv, ch);
+    e.enemyHpPoints = CFG.enemyHp(lv, ch);
+    e.enemyDefPoints = CFG.enemyDef(lv, ch);
+    e.damagePerShot = CFG.bulletDamage(e.enemyDefPoints);
+    e.spawnInterval = (e.difficulty || CFG.DIFFICULTY.easy).spawnInterval * e._keyCost(e.charPool);
+    e.metrics = {
+      level: lv, fallSpeed: Math.round(CFG.TUNING.baseFallSpeed * (e.difficulty || CFG.DIFFICULTY.easy).fallSpeed),
+      fireRate: +e.autoRate.toFixed(1), hp: e.enemyHpPoints, def: e.enemyDefPoints,
+      damage: e.damagePerShot, hits: e.enemyHpHits,
+      ttk: +(e.enemyHpHits / e.autoRate).toFixed(1), intervalMs: Math.round(e.spawnInterval)
+    };
+  };
+  MiniApp.prototype._drawDebug = function (ctx, W, H) {
+    var self = this;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#67e8f9'; ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.fillText('数值调试', W / 2, 40);
+    var m = this.engine.metrics || {};
+    ctx.fillStyle = '#fbbf24'; ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('掉落' + (m.fallSpeed || 0) + ' 射速' + (m.fireRate || 0).toFixed(1) +
+      ' 血' + (m.hp || 0) + ' 防' + (m.def || 0) + ' 每发' + (m.damage || 0) +
+      ' TTK' + (m.ttk || 0).toFixed(1) + 's', W / 2, 68);
+
+    var fields = this._debugFields();
+    var rowH = 46, y0 = 96;
+    fields.forEach(function (f, i) {
+      var y = y0 + i * rowH;
+      var v = f.obj[f.key];
+      var txt = f.digits ? v.toFixed(f.digits) : String(v);
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '12px system-ui, sans-serif';
+      ctx.textAlign = 'left'; ctx.fillText(f.label, 20, y);
+      ctx.textAlign = 'center'; ctx.fillStyle = '#fbbf24'; ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.fillText(txt, W / 2, y);
+      self._button('−', W - 126, y - 15, 46, 30, function () {
+        f.obj[f.key] = Math.max(f.min, Math.round((v - f.step) * 1000) / 1000); self._debugApply();
+      });
+      self._button('+', W - 72, y - 15, 46, 30, function () {
+        f.obj[f.key] = Math.min(f.max, Math.round((v + f.step) * 1000) / 1000); self._debugApply();
+      });
+    });
+    this._button('恢复默认并重载', 20, H - 66, W - 40, 44, function () {
+      location && location.reload && location.reload();
+      self.screen = 'menu'; self._toast('请重新进入以加载默认值');
+    });
+    this._button('‹ 返回', 20, 16, 84, 34, function () { self.screen = 'menu'; });
+    this.buttons.forEach(function (b) { self._drawButton(ctx, b); });
+  };
+
   MiniApp.prototype._drawGameHUD = function (ctx, W, H) {
     var e = this.engine;
     // 分数
@@ -609,10 +694,15 @@
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
     ctx.fillText('容错 ' + Math.max(0, e.maxMiss - e.missed), 16, 50);
+    // v8：战斗数值常驻（用户要求显示掉落/射速/血/防）
+    var m = e.metrics || {};
+    ctx.fillStyle = '#67e8f9'; ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText('掉落' + (m.fallSpeed || 0) + ' 射速' + (m.fireRate || 0).toFixed(1) +
+      ' 血' + (m.hp || 0) + ' 防' + (m.def || 0) + ' TTK' + (m.ttk || 0).toFixed(1) + 's', 16, 68);
     // 发射模式
     ctx.fillStyle = this.fireMode === 'input' ? '#fbbf24' : '#e879f9';
     ctx.font = '12px system-ui, sans-serif';
-    ctx.fillText(this.fireMode === 'input' ? '输入发射·秒杀' : '自动射击', 16, 70);
+    ctx.fillText(this.fireMode === 'input' ? '输入发射·秒杀' : '自动射击', 16, 86);
     // 连击
     if (e.combo > 1) {
       ctx.textAlign = 'right';
@@ -665,7 +755,8 @@
       if (d.mode === 'daily') self._startDaily(self.lastDiff);
       else if (d.mode === 'endless') self.engine.start({ difficulty: CFG.DIFFICULTY.hard,
         charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english), mode: 'endless',
-        fireMode: self.fireMode, speakEnabled: !!self.profile.speakEnabled });
+        fireMode: self.fireMode, speakEnabled: !!self.profile.speakEnabled,
+        battlePets: self._battlePets() });
       else self._start(self.selChapter, self.lastDiff);
     }, 'primary');
     this._button('看广告 · 分数翻倍 ×2', bx, y + 62, bw, 50, function () {

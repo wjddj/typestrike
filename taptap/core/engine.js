@@ -173,7 +173,6 @@
     this.flash = 0;       // 受击闪白
     this.knock = 0;       // 击退位移
     this.phase = Math.random() * Math.PI * 2;
-    this.hp = 1;          // 子弹伤害用
     this.bulletHits = 0;
     this.kind = opts.kind || 'normal';       // normal / elite / boss
     this.sequence = opts.sequence || null;   // 序列怪：字符数组
@@ -181,7 +180,13 @@
     this.wrongShield = 0;                     // 错序叠加的护盾
     this.chars = opts.chars || null;          // 堆叠怪：显示的字符块（含 boss）
     this.hitsToKill = opts.hitsToKill || T.normalHitsToKill;
-    // 交战线：落到 armY 之后才能被击中，未到线时画成半透明并加虚线环
+    // v8：血量 / 防御 / 每发实际伤害（防御只减自动子弹，字弹无视）
+    this.hp = opts.hp || this.hitsToKill * 10;
+    this.maxHp = this.hp;
+    this.def = opts.def || 0;
+    this.damagePerShot = opts.damagePerShot || 10;
+    this.damageTaken = 0;
+    // 交战线字段保留兼容（调试/存档不再使用），v8 起敌人一出现即可被击中
     this.armY = (opts.armY === undefined ? undefined : opts.armY);
   }
   Enemy.prototype.update = function (dt, time) {
@@ -196,10 +201,8 @@
     var bob = Math.sin(this.phase) * 2;
     y += bob;
     var flash = this.flash > 0;
-    // 还没到交战线：半透明 + 虚线环，明确告诉玩家「现在打不掉」
-    var dim = this.armY !== undefined && this.y < this.armY;
+    // v8：取消交战线，敌人一出现即可击中；用头顶血条显示「血 / 防」的消耗
     ctx.save();
-    if (dim) ctx.globalAlpha = 0.4;
 
     // 堆叠怪 / Boss：字符块拼成身体轮廓
     if (this.chars && this.chars.length > 1) {
@@ -247,6 +250,7 @@
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(this.chars[ci], cx, cy + 1);
       }
+      this._drawHpBar(ctx, x, fy - 10, fw, flash);
       ctx.restore();
       return;
     }
@@ -263,16 +267,6 @@
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
-    // 未进入射程：虚线环提示「还打不到」
-    if (dim) {
-      ctx.strokeStyle = 'rgba(148,163,184,0.55)';
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([4, 5]);
-      ctx.beginPath();
-      ctx.arc(x, y, r + 11, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
     ctx.fillStyle = flash ? '#fff' : 'rgba(10,15,35,0.9)';
     ctx.strokeStyle = flash ? '#fff' : this.color;
     ctx.lineWidth = 2;
@@ -288,6 +282,25 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(this.text, x, y + 1);
+    this._drawHpBar(ctx, x, y - r - 10, r * 2, flash);
+    ctx.restore();
+  };
+
+  // 血条：只有掉过血或血量较低时才画，避免满屏红条干扰字符识别
+  Enemy.prototype._drawHpBar = function (ctx, x, y, w, flash) {
+    if (!this.maxHp || this.damageTaken <= 0) return;
+    var ratio = Math.max(0, 1 - this.damageTaken / this.maxHp);
+    if (ratio > 0.995) return;
+    var bw = Math.max(22, Math.min(54, w));
+    ctx.save();
+    ctx.fillStyle = 'rgba(2,6,23,0.82)';
+    ctx.fillRect(x - bw / 2, y, bw, 4);
+    ctx.fillStyle = flash ? '#fff' : (ratio > 0.5 ? '#4ade80' : ratio > 0.25 ? '#fbbf24' : '#f87171');
+    ctx.fillRect(x - bw / 2, y, bw * ratio, 4);
+    if (this.def > 0) {
+      ctx.fillStyle = 'rgba(125,211,252,0.9)';
+      ctx.fillRect(x - bw / 2 - 7, y, 3, 4);
+    }
     ctx.restore();
   };
 
@@ -364,10 +377,19 @@
     this.autoRate = CFG.autoFireRate(1);
     this.fireInterval = 1 / this.autoRate;
     this.enemyHpHits = CFG.enemyHits(0, 1, 1);
-    this.metrics = { fallSpeed: 0, fireRate: this.autoRate, hits: this.enemyHpHits, ttk: 0, level: 1 };
+    this.enemyHpPoints = CFG.enemyHp(1, 1);
+    this.enemyDefPoints = CFG.enemyDef(1, 1);
+    this.damagePerShot = CFG.bulletDamage(this.enemyDefPoints);
+    this.metrics = {
+      fallSpeed: 0, fireRate: this.autoRate, hits: this.enemyHpHits,
+      hp: this.enemyHpPoints, def: this.enemyDefPoints, damage: this.damagePerShot,
+      ttk: 0, level: 1
+    };
 
     // 实体
     this.player = { x: this.W / 2, y: this.H - 90, w: 34, h: 34, invincible: 0 };
+    // v8：出战宠物（跟随玩家显示在两侧），元素 { q, level, atk, name }
+    this.battlePets = [];
     this.bullets = [];
     this.enemies = [];
     this.particles = [];
@@ -503,7 +525,7 @@
   };
 
   // 命中检测：给定逻辑坐标，返回被点中的字符怪（取最近的一个），否则 null
-  // 未越过交战线的怪不响应点击（否则点一下就能隔空秒掉还没落下来的字）
+  // v8：取消交战线，画面上出现的怪都能点/打
   Engine.prototype.hitTestAt = function (lx, ly) {
     var best = null, bestD = Infinity;
     for (var i = 0; i < this.enemies.length; i++) {
@@ -519,10 +541,10 @@
 
   // ---------- 游戏控制 ----------
 
-  // 能否被击中：死了不行，没落到交战线也不行
-  // 用真实 y 判定而不是缓存标志位，任何来源的敌人（含测试里手搓的对象）都适用
+  // 能否被击中：v8 起只看是否存活（交战线已取消）
+  // 保留这个函数作为统一收口，未来加无敌帧/护盾也只改这一处
   Engine.prototype._canHit = function (e) {
-    return !!e && !e.dead && e.y >= this.engageY;
+    return !!e && !e.dead;
   };
 
   // 章节按键成本：平均每只怪要按几下（单词章节会放大生成间隔，保持按键压力一致）
@@ -553,10 +575,17 @@
     this.autoRate = CFG.autoFireRate(lv);
     this.fireInterval = 1 / this.autoRate;
     this.enemyHpHits = CFG.enemyHits(0, lv, this.chapterId);
+    // v8：HUD 与敌人生成共用同一组血/防/伤害，避免显示和实际不一致
+    this.enemyHpPoints = CFG.enemyHp(lv, this.chapterId);
+    this.enemyDefPoints = CFG.enemyDef(lv, this.chapterId);
+    this.damagePerShot = CFG.bulletDamage(this.enemyDefPoints);
     this.metrics = {
       level: lv,
       fallSpeed: Math.round(T.baseFallSpeed * this.difficulty.fallSpeed),
       fireRate: +this.autoRate.toFixed(1),
+      hp: this.enemyHpPoints,
+      def: this.enemyDefPoints,
+      damage: this.damagePerShot,
       hits: this.enemyHpHits,
       ttk: +(this.enemyHpHits / this.autoRate).toFixed(1),
       intervalMs: Math.round(this.spawnInterval)
@@ -568,6 +597,7 @@
     if (cfg.charStats) this.charStats = cfg.charStats;
     if (cfg.weaponEffect) this.weaponEffect = cfg.weaponEffect;
     if (cfg.speakEnabled !== undefined) this.pronunciation.setEnabled(cfg.speakEnabled);
+    this.battlePets = (cfg.battlePets || []).slice(0, 2);
     this.score = 0; this.combo = 0; this.maxCombo = 0;
     this.kills = 0; this.missed = 0;
     this.maxMiss = this.difficulty.maxMiss;
@@ -586,13 +616,13 @@
       this._lastTime = performance.now();
       requestAnimationFrame(this._loop);
     }
-    // 开局预热：掉落速度慢的档位第一只怪 2 秒后才到，前几秒屏幕会很空，
-    // 先放 2 只悬在空中（还打不到），让玩家一进关就有东西看
+    // 开局预热：v8 取消交战线后，先放 2 只在可见区上方（不是屏幕外），
+    // 让玩家一进关就有字可打；血量足够高，自动射击不会瞬间清屏
     var pre = Math.min(2, Math.max(0, this.maxOnScreen - 2));
     for (var pi = 0; pi < pre; pi++) {
       this._spawnEnemy();
       var last = this.enemies[this.enemies.length - 1];
-      if (last) last.y = -40 - pi * 120;
+      if (last) last.y = 40 + pi * 100;
     }
     this.spawnTimer = this.spawnInterval * 0.5;
     this._emit('state', { state: 'playing' });
@@ -773,9 +803,15 @@
           en.knock = 8;
           this.audio.hit();
           this._burst(b.x, b.y, en.color, 4, 0.4);
+          // v8：按「血 − 防御减免后的单发伤害」扣血；防御只在自动子弹生效，
+          // 输入发射走 typeChar 的秒杀路径，不受防御影响。
+          if (en.maxHp) {
+            en.damageTaken = (en.damageTaken || 0) + (en.damagePerShot || 10);
+          }
           // 普通子弹需要多发才能打掉，序列/Boss 怪更耐打，鼓励用字符必杀
           var need = en.hitsToKill + (en.wrongShield || 0) * 2;
-          if (en.bulletHits >= need) {
+          var broke = en.maxHp ? (en.damageTaken >= en.maxHp) : (en.bulletHits >= need);
+          if (broke) {
             this._killEnemy(en, false);
           }
         }
@@ -858,6 +894,8 @@
         chars: bossSet.slice(),
         sequence: bossSet.slice(),
         hitsToKill: Math.round(this.enemyHpHits * (B.eliteHpMul || 2) * (B.bossHpMul || 3)),
+        hp: Math.round(this.enemyHpPoints * (B.eliteHpMul || 2) * (B.bossHpMul || 3)),
+        def: this.enemyDefPoints + 2, damagePerShot: this.damagePerShot,
         armY: this.engageY
       }));
       this._emit('boss', { chars: bossSet });
@@ -873,7 +911,10 @@
       if (seq.length < 2) seq.push(pick(this.charPool));
       this.enemies.push(new Enemy(seq[0], x, -40, speed * 0.8, '#fbbf24', 0, 1.1, {
         kind: 'elite', chars: seq.slice(), sequence: seq.slice(),
-        hitsToKill: Math.round(this.enemyHpHits * (B.eliteHpMul || 2)), armY: this.engageY
+        hitsToKill: Math.round(this.enemyHpHits * (B.eliteHpMul || 2)),
+        hp: Math.round(this.enemyHpPoints * (B.eliteHpMul || 2)),
+        def: this.enemyDefPoints + 1, damagePerShot: this.damagePerShot,
+        armY: this.engageY
       }));
       return;
     }
@@ -884,7 +925,9 @@
     var scale = text.length > 2 ? 1.15 : 1;
     var color = this._colorFor(text);
     this.enemies.push(new Enemy(text, x, -30, speed, color, isShield ? 1 : 0, scale, {
-      kind: 'normal', hitsToKill: this.enemyHpHits, armY: this.engageY
+      kind: 'normal', hitsToKill: this.enemyHpHits,
+      hp: this.enemyHpPoints, def: this.enemyDefPoints,
+      damagePerShot: this.damagePerShot, armY: this.engageY
     }));
   };
 
@@ -920,7 +963,6 @@
     ch = String(ch);
 
     // 序列怪优先：若当前要求字符与输入一致，推进序列；否则重置并加护盾
-    // 只有已经落到交战线之后的序列怪才能被推进（未到线时输入无效，也不惩罚）
     var self = this;
     var seqEnemies = this.enemies.filter(function (e) {
       return e.sequence && !e.dead && self._canHit(e);
@@ -971,20 +1013,6 @@
       });
     }
     if (!matches.length) {
-      // 场上有同字符但还没落到交战线：给提示，但不判 MISS（不是玩家的错）
-      var waiting = false;
-      for (var wi = 0; wi < this.enemies.length; wi++) {
-        var we = this.enemies[wi];
-        if (we.dead || we.sequence || this._canHit(we)) continue;
-        if (we.text.toLowerCase() === ch.toLowerCase()) { waiting = true; break; }
-      }
-      if (waiting) {
-        if (this._gateHintCd <= 0) {
-          this._gateHintCd = 0.7;
-          this._float(this.player.x, this.player.y - 64, '还没进射程', '#94a3b8', 14);
-        }
-        return;
-      }
       if (this.combo > 0) {
         this.combo = 0;
         this._float(this.player.x, this.player.y - 40, 'MISS', '#f87171', 16);
@@ -1183,28 +1211,6 @@
     // 星空背景
     this._drawStars(ctx);
 
-    // 交战线：敌人落到这条线以下才可以被击中（颜色比失败线柔和，属于规则提示而非警告）
-    var gateY = this.engageY;
-    ctx.save();
-    ctx.strokeStyle = 'rgba(34,211,238,0.26)';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([10, 10]);
-    ctx.beginPath();
-    ctx.moveTo(0, gateY);
-    ctx.lineTo(this.W, gateY);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // 标签竖排在左边缘（敌人横向只在 60~W-60 生成，永远压不到这行字）
-    ctx.fillStyle = 'rgba(34,211,238,0.5)';
-    ctx.font = '11px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    var gateLabel = '交战线';
-    for (var gli = 0; gli < gateLabel.length; gli++) {
-      ctx.fillText(gateLabel.charAt(gli), 16, gateY - 32 + gli * 14);
-    }
-    ctx.restore();
-
     // 实体
     this.bullets.forEach(function (b) { b.draw(ctx); });
     this.charBullets.forEach(function (b) { b.draw(ctx); });
@@ -1212,6 +1218,7 @@
     this.lightnings.forEach(function (l) { l.draw(ctx); });
     this.particles.forEach(function (p) { p.draw(ctx); });
     this._drawPlayer(ctx);
+    this._drawBattlePets(ctx);
     this.floats.forEach(function (f) { f.draw(ctx); });
 
     // 底线警示
@@ -1276,6 +1283,46 @@
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
     ctx.restore();
+  };
+
+  // v8：出战宠物显示在玩家两侧，随玩家移动、上下浮动，带品质色光环与能量粒子
+  // 纯表现层：宠物的属性加成已在 Growth 里算进 charStats，这里不重复加伤害。
+  var PET_COLOR = ['#c3cbd8', '#4ade80', '#60a5fa', '#c084fc', '#fbbf24', '#ff5a5a'];
+  Engine.prototype._drawBattlePets = function (ctx) {
+    var pets = this.battlePets || [];
+    if (!pets.length) return;
+    var self = this;
+    pets.forEach(function (pet, i) {
+      var side = i === 0 ? -1 : 1;
+      var px = self.player.x + side * 34;
+      var py = self.player.y + 6 + Math.sin(self.time * 3 + i * 1.7) * 5;
+      var q = Math.max(0, Math.min(5, pet.q || 0));
+      var c = PET_COLOR[q];
+      ctx.save();
+      ctx.translate(px, py);
+      if (self.player.invincible > 0 && Math.floor(self.time * 12) % 2 === 0) ctx.globalAlpha = 0.45;
+      // 能量光环
+      var pulse = 0.75 + Math.sin(self.time * 5 + i) * 0.18;
+      ctx.globalAlpha *= pulse;
+      ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.shadowColor = c; ctx.shadowBlur = 12;
+      ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+      // 耳朵 / 身体（与小游戏端宠物图标同一套造型）
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.moveTo(-8, -3); ctx.lineTo(-11, -14); ctx.lineTo(-2, -9); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(8, -3); ctx.lineTo(11, -14); ctx.lineTo(2, -9); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 3, 11, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(10,15,35,0.9)'; ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+      // 眼睛
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.arc(-4, 2, 1.8, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(4, 2, 1.8, 0, Math.PI * 2); ctx.fill();
+      // 与玩家的连携线
+      ctx.globalAlpha = 0.22 + Math.sin(self.time * 4 + i) * 0.08;
+      ctx.strokeStyle = c; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(-side * 16, -6); ctx.lineTo(-side * 34, -4); ctx.stroke();
+      ctx.restore();
+    });
   };
 
   TS.Engine = Engine;

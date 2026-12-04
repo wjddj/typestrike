@@ -87,6 +87,20 @@
       title: '字弹突击 · 数值调试',
       onApply: function () { self._applyBalance(); }
     });
+    // 面板顶部实时读数：拖任意滑块都立刻刷新（用户要求「调整各数据并且显示出来」）
+    D.readout(function () {
+      var m = self.engine.metrics || {};
+      return {
+        '掉落速度': (m.fallSpeed || 0) + ' px/s',
+        '自动射速': (m.fireRate || 0).toFixed(1) + ' 发/s',
+        '怪物血量': m.hp || 0,
+        '怪物防御': m.def || 0,
+        '单发伤害': m.damage || 0,
+        '需几发': m.hits || 0,
+        '击杀耗时': (m.ttk || 0).toFixed(1) + ' s',
+        '刷怪间隔': (m.intervalMs || 0) + ' ms'
+      };
+    });
 
     var live = function () { return self._applyBalance(); };
 
@@ -105,16 +119,19 @@
     D.number(DIFF.hard, 'maxOnScreen', { label: '困难同屏', unit: '只', min: 2, max: 16, step: 1, apply: live });
     D.number(DIFF.easy, 'maxMiss', { label: '简单容错', unit: '次', min: 1, max: 20, step: 1, apply: live });
 
-    D.group('射速与怪血量（TTK 恒定）');
+    D.group('射速 / 血量 / 防御（v8 平衡）');
     D.number(B, 'autoFireBase', { label: 'Lv1 射速', unit: '发/s', min: 0.5, max: 12, step: 0.1, digits: 1, apply: live });
     D.number(B, 'autoFirePerLevel', { label: '每级射速', unit: '+%', min: 0, max: 0.1, step: 0.002, digits: 3, apply: live });
     D.number(B, 'autoFireMax', { label: '射速上限', unit: '发/s', min: 1, max: 20, step: 0.1, digits: 1, apply: live });
-    D.number(B, 'enemyHpBase', { label: 'Lv1 怪血', unit: '发', min: 1, max: 60, step: 1, apply: live });
-    D.number(B, 'enemyHpPerLevel', { label: '每级怪血', unit: '+%', min: 0, max: 0.15, step: 0.002, digits: 3, apply: live });
-    D.number(B, 'chapterHpStep', { label: '每章怪血', unit: '+%', min: 0, max: 0.3, step: 0.01, digits: 2, apply: live });
+    D.number(B, 'bulletDamage', { label: '单发伤害', unit: '点', min: 1, max: 60, step: 1, apply: live });
+    D.number(B, 'enemyHpBase', { label: 'Lv1 血量', unit: '点', min: 5, max: 300, step: 5, apply: live });
+    D.number(B, 'enemyHpPerLevel', { label: '每级血量', unit: '+%', min: 0, max: 0.15, step: 0.002, digits: 3, apply: live });
+    D.number(B, 'chapterHpStep', { label: '每章血量', unit: '+%', min: 0, max: 0.3, step: 0.01, digits: 2, apply: live });
+    D.number(B, 'enemyDefBase', { label: 'Lv1 防御', unit: '点', min: 0, max: 30, step: 0.5, digits: 1, apply: live });
+    D.number(B, 'enemyDefPerLevel', { label: '每级防御', unit: '+点', min: 0, max: 1, step: 0.01, digits: 2, apply: live });
+    D.number(B, 'chapterDefStep', { label: '每章防御', unit: '+点', min: 0, max: 5, step: 0.1, digits: 1, apply: live });
 
-    D.group('交战线与子弹');
-    D.number(T, 'engageRatio', { label: '交战线', unit: '比例', min: 0.05, max: 0.8, step: 0.01, digits: 2, apply: live });
+    D.group('子弹与节奏');
     D.number(T, 'bulletSpeed', { label: '子弹速度', unit: 'px/s', min: 200, max: 2000, step: 20, apply: live });
     D.number(T, 'bulletTurnRate', { label: '转向速率', unit: 'rad/s', min: 0, max: 20, step: 0.5, digits: 1, apply: live });
     D.number(T, 'minSpawnGap', { label: '最小间距', unit: 'px', min: 20, max: 200, step: 2, apply: live });
@@ -162,15 +179,17 @@
     });
   };
 
-  // 调试面板改完数值后：重算引擎的射速/血量/交战线，并刷新 HUD 与难度文案
+  // 调试面板改完数值后：重算引擎的射速/血量/防御，并刷新 HUD、面板读数与难度文案
   GameApp.prototype._applyBalance = function () {
     var e = this.engine;
     if (e) {
       var lv = (this.profile.playerStats.final && this.profile.playerStats.final.level) || 1;
-      e.engageY = Math.max(e.H * CFG.TUNING.engageRatio, CFG.TUNING.minEngageY);
       e.autoRate = CFG.autoFireRate(lv);
       e.fireInterval = 1 / e.autoRate;
-      e.enemyHpHits = CFG.enemyHits(0, lv, e.chapterId || 1);
+      e.enemyHpHits = CFG.hitsNeeded(lv, e.chapterId || 1);
+      e.enemyHpPoints = CFG.enemyHp(lv, e.chapterId || 1);
+      e.enemyDefPoints = CFG.enemyDef(lv, e.chapterId || 1);
+      e.damagePerShot = CFG.bulletDamage(e.enemyDefPoints);
       if (e.difficulty) {
         e.spawnInterval = e.difficulty.spawnInterval * e._keyCost(e.charPool);
         e.maxOnScreen = e.difficulty.maxOnScreen || 8;
@@ -178,14 +197,23 @@
           level: lv,
           fallSpeed: Math.round(CFG.TUNING.baseFallSpeed * e.difficulty.fallSpeed),
           fireRate: +e.autoRate.toFixed(1),
+          hp: e.enemyHpPoints, def: e.enemyDefPoints, damage: e.damagePerShot,
           hits: e.enemyHpHits,
           ttk: +(e.enemyHpHits / e.autoRate).toFixed(1),
           intervalMs: Math.round(e.spawnInterval)
         };
       }
+      // 已在场上的怪同步新数值，保证「拖滑块马上看到效果」
+      e.enemies.forEach(function (en) {
+        en.hp = en.maxHp = Math.round(e.enemyHpPoints * (en.kind === 'boss' ? 6 : en.kind === 'elite' ? 2 : 1));
+        en.def = e.enemyDefPoints + (en.kind === 'boss' ? 2 : en.kind === 'elite' ? 1 : 0);
+        en.damagePerShot = e.damagePerShot;
+        en.damageTaken = 0;
+      });
     }
     this._renderMetrics();
     this._refreshDiffLabels();
+    if (TS.Debug && TS.Debug.readoutRefresh) TS.Debug.readoutRefresh();
   };
 
   // 难度按钮上的数值由配置实时生成，改完数值不用改文案
@@ -219,6 +247,22 @@
       });
     });
     this.engine.weaponEffect = fx;
+    // v8：出战宠显示在玩家两侧（属性加成已在 final 里，这里只传视觉信息）
+    this.engine.battlePets = this._battlePets();
+  };
+
+  // 取当前出战宠的展示信息（品质色 / 等级 / 攻击力）
+  GameApp.prototype._battlePets = function () {
+    var p = this.profile;
+    var ids = p.activePets || [];
+    var out = [];
+    ids.forEach(function (id) {
+      if (id == null) return;
+      var pet = (p.pets || []).filter(function (x) { return x.id === id; })[0];
+      if (!pet) return;
+      out.push({ q: pet.q, level: pet.level || 1, atk: (pet.stats && pet.stats.atk) || 0, name: TS.Assets.petName(pet.q) });
+    });
+    return out.slice(0, 2);
   };
 
   GameApp.prototype._bindEngine = function () {
@@ -290,7 +334,8 @@
       fireMode: this.fireMode,
       chapterId: chapterId,
       charStats: this.profile.playerStats.final,
-      speakEnabled: this._speakEnabled()
+      speakEnabled: this._speakEnabled(),
+      battlePets: this._battlePets()
     });
     this._setLevelInfo(chapterId, levelIndex, difficulty);
     this._renderMetrics();
@@ -308,7 +353,8 @@
       mode: 'daily',
       seed: CFG.dailySeed(),
       fireMode: this.fireMode,
-      speakEnabled: this._speakEnabled()
+      speakEnabled: this._speakEnabled(),
+      battlePets: this._battlePets()
     });
     this._setLevelInfo(0, 0, difficulty, '每日挑战 ' + CFG.dailySeed());
   };
@@ -323,7 +369,8 @@
       charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english),
       mode: 'endless',
       fireMode: this.fireMode,
-      speakEnabled: this._speakEnabled()
+      speakEnabled: this._speakEnabled(),
+      battlePets: this._battlePets()
     });
     this._setLevelInfo(0, 0, CFG.DIFFICULTY.hard, '无尽模式');
   };
@@ -418,7 +465,7 @@
     el.textContent = '第' + chapterId + '章 ' + ch.name + ' · 第' + (levelIndex + 1) + '关 · ' + difficulty.label;
   };
 
-  // v6：把「掉落速度 / 自动射速 / 怪血量」露给玩家看（用户要求数值可见，
+  // v6/v8：把「掉落 / 射速 / 血量 / 防御 / 单发伤害 / TTK」露给玩家看（用户要求数值可见，
   // 否则「为什么这只怪打不死」「为什么字掉这么快」全靠猜）
   GameApp.prototype._renderMetrics = function () {
     var el = this.root.querySelector('#ts-metrics');
@@ -428,7 +475,9 @@
     var parts = [
       '掉落 ' + m.fallSpeed + 'px/s',
       '射速 ' + (m.fireRate || 0).toFixed(1) + '发/s',
-      '怪血 ' + m.hits + '发',
+      '血 ' + (m.hp || 0),
+      '防 ' + (m.def || 0),
+      '每发 ' + (m.damage || 0),
       'TTK ' + (m.ttk || 0).toFixed(1) + 's'
     ];
     el.innerHTML = parts.map(function (t, i) {

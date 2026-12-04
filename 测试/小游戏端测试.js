@@ -135,11 +135,30 @@ function testPlatform(dir, apiName, createFn) {
       v7.speakAfterOff === false && v7.engineSpeak === false &&
       v7.soundBtns === 5 && v7.sweepBtns === 1;
 
+    // v8：调试页可渲染且能改数值；出战宠进入引擎；HUD 显示血/防/射速
+    const v8 = {};
+    app.buttons = [];
+    app._drawDebug(ctx, app.canvas.width, app.canvas.height);
+    v8.debugFields = app._debugFields().length;
+    v8.debugBtns = app.buttons.length;
+    app.buttons = [];
+    app._drawMenu(ctx, app.canvas.width, app.canvas.height);
+    v8.menuDebugBtns = app.buttons.filter(b => b.action && b.action.toString().includes("'debug'")).length;
+    app.profile.activePets = ['p1'];
+    app.profile.pets = [{ id: 'p1', q: 3, level: 5, stats: { atk: 12 } }];
+    v8.battlePets = app._battlePets().length;
+    app.engine.start({ difficulty: TS.config.DIFFICULTY.easy, battlePets: app._battlePets() });
+    v8.enginePets = app.engine.battlePets.length;
+    v8.metrics = { hp: app.engine.metrics.hp, def: app.engine.metrics.def, damage: app.engine.metrics.damage };
+    v8.ok = v8.debugFields === 8 && v8.debugBtns >= 17 && v8.menuDebugBtns === 1 &&
+      v8.battlePets === 1 && v8.enginePets === 1 &&
+      v8.metrics.hp > 0 && v8.metrics.def >= 0 && v8.metrics.damage > 0;
+
     const result = {
-      platform: dir, ok: !levelsErr && v7.ok,
-      stage: levelsErr ? 'drawLevels' : (v7.ok ? undefined : 'v7'),
-      err: levelsErr || (v7.ok ? undefined : JSON.stringify(v7)),
-      levels: chain, v7,
+      platform: dir, ok: !levelsErr && v7.ok && v8.ok,
+      stage: levelsErr ? 'drawLevels' : (!v7.ok ? 'v7' : (!v8.ok ? 'v8' : undefined)),
+      err: levelsErr || (!v7.ok ? JSON.stringify(v7) : (!v8.ok ? JSON.stringify(v8) : undefined)),
+      levels: chain, v7, v8,
       platformName: platform.name,
       score: app.engine.score,
       combo: app.engine.combo,
