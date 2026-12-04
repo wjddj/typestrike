@@ -62,9 +62,10 @@
   };
 
   // ---------- 子弹（自动追踪最近目标，走曲线） ----------
-  function Bullet(x, y, target) {
+  function Bullet(x, y, target, spread) {
     this.x = x; this.y = y;
     this.target = target || null;
+    this.spread = spread || 0;    // v9：齐射侧翼偏移，让多发子弹散开
     this.dead = false;
     this.ang = -Math.PI / 2;      // 初始朝上
     this.homing = true;           // 追踪开关
@@ -74,7 +75,8 @@
     var sp = T.bulletSpeed;
     var wantAng;
     if (this.homing && this.target && !this.target.dead) {
-      wantAng = Math.atan2(this.target.y - this.y, this.target.x - this.x);
+      var tx = this.target.x + this.spread;
+      wantAng = Math.atan2(this.target.y - this.y, tx - this.x);
     } else {
       wantAng = -Math.PI / 2;
     }
@@ -255,8 +257,13 @@
       return;
     }
 
-    // 普通怪：单个发光球
+    // 普通怪：像素敌机机身 + 中央字符（v9）
     var r = (16 + this.text.length * 4) * this.scale;
+    // 先画暗底小圆（只垫在字符下方，不盖住机翼），再画像素机身，最后画字
+    if (TS.PixelArt && !flash) {
+      ctx.fillStyle = 'rgba(8,12,28,0.72)';
+      ctx.beginPath(); ctx.arc(x, y, r * 0.52, 0, Math.PI * 2); ctx.fill();
+    }
     if (this.shield > 0 || this.wrongShield > 0) {
       ctx.strokeStyle = 'rgba(248,113,113,0.8)';
       ctx.lineWidth = 2;
@@ -267,16 +274,24 @@
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
-    ctx.fillStyle = flash ? '#fff' : 'rgba(10,15,35,0.9)';
-    ctx.strokeStyle = flash ? '#fff' : this.color;
-    ctx.lineWidth = 2;
-    ctx.shadowColor = this.color;
-    ctx.shadowBlur = 14;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.shadowBlur = 0;
+    // v9：像素机身画在暗底之上；闪白时恢复原来的发光球
+    if (TS.PixelArt && !flash) {
+      var foe = this.kind === 'boss' ? 'foeC' : (this.kind === 'sequence' || this.kind === 'elite') ? 'foeB' : 'foeA';
+      // 机身要比字符圆大一圈，机翼才露得出来（经典打飞机的「看得见机型」）
+      var artScale = this.scale * (this.kind === 'boss' ? 2.2 : 2.6);
+      TS.PixelArt.draw(ctx, foe, x, y, artScale, { alpha: 0.95 });
+    } else {
+      ctx.fillStyle = flash ? '#fff' : 'rgba(10,15,35,0.9)';
+      ctx.strokeStyle = flash ? '#fff' : this.color;
+      ctx.lineWidth = 2;
+      ctx.shadowColor = this.color;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
     ctx.fillStyle = flash ? '#000' : '#fff';
     ctx.font = 'bold ' + Math.round(16 * this.scale) + 'px system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -402,6 +417,25 @@
     this.shake = 0;
     this.flash = 0;
     this.bgPhase = 0;
+    // v9：Pixelfx 像素爆炸 + 冲击波环（AirStrike 的 ring 设计）
+    this.pixelFx = TS.PixelFx ? new TS.PixelFx() : null;
+    this.rings = [];
+    // v9 玩法：炸弹 / 火力道具 / 敌弹
+    this.bombs = T.bombCount;
+    this.bombCd = 0;
+    this.powerLevel = 0;
+    this.powerTimer = 0;
+    this.powerups = [];
+    this.enemyBullets = [];
+    // v9：视差卷轴的三层背景数据（远星 / 中云 / 近地形）
+    this.clouds = [];
+    this.terrain = [];
+    for (var cli = 0; cli < 7; cli++) {
+      this.clouds.push({ x: rand(0, this.W), y: rand(0, this.H), v: rand(8, 16), s: rand(18, 42), a: rand(0.05, 0.12) });
+    }
+    for (var tli = 0; tli < 5; tli++) {
+      this.terrain.push({ x: rand(-30, this.W), v: rand(26, 44), w: rand(50, 120), h: rand(16, 40) });
+    }
 
     // v2：发射模式与养成接线
     this.fireMode = 'auto';                       // auto / input
@@ -466,6 +500,7 @@
         if (self.state !== 'playing') return;
         var k = e.key;
         self._keys[k] = true;
+        if (k === ' ' || k === 'Spacebar') { e.preventDefault(); self.useBomb(); return; }
         if (k.length === 1 && /[0-9a-zA-Z]/.test(k)) {
           e.preventDefault();
           self.typeChar(k);
@@ -608,6 +643,15 @@
     this.bullets = []; this.enemies = []; this.particles = [];
     this.floats = []; this.lightnings = []; this.charBullets = [];
     this.hitstop = 0; this.shake = 0; this.flash = 0;
+    this.rings = [];
+    this.bombs = T.bombCount;
+    this.bombCd = 0;
+    this.powerLevel = 0;
+    this.powerTimer = 0;
+    this.powerups = [];
+    this.enemyBullets = [];
+    if (this.pixelFx) this.pixelFx.reset();
+    if (this.audio.startMusic) this.audio.startMusic(this.chapterId >= 4 ? 'boss' : 'stage');
     this.player.x = this.W / 2; this.player.invincible = 1;
     this.state = 'playing';
     this.running = true;
@@ -683,6 +727,12 @@
     if (this._keys['d'] || this._keys['D'] || this._keys['ArrowRight']) dir += 1;
     this.player.x = clamp(this.player.x + dir * T.playerSpeed * dt, 24, this.W - 24);
     if (this.player.invincible > 0) this.player.invincible -= dt;
+    if (this.bombCd > 0) this.bombCd -= dt;
+    // v9：火力道具到期自动降级
+    if (this.powerTimer > 0) {
+      this.powerTimer -= dt;
+      if (this.powerTimer <= 0) this.powerLevel = 0;
+    }
 
     // 自动开火：仅 auto 模式。input 模式改由 typeChar 发字弹
     // 目标优先锁定「距离最近」的敌人，子弹带转向形成曲线追踪
@@ -694,7 +744,12 @@
           function (en) { return self._canHit(en); });
         if (aim) {
           this._shootTimer = this.fireInterval;
-          this.bullets.push(new Bullet(this.player.x, this.player.y - 18, aim));
+          // v9：火力道具让子弹齐射，散布角随发数增大
+          var shots = 1 + this.powerLevel;
+          for (var si = 0; si < shots; si++) {
+            var off = (si - (shots - 1) / 2) * 9;
+            this.bullets.push(new Bullet(this.player.x, this.player.y - 18, aim, off));
+          }
           this.audio.shoot();
         } else {
           this._shootTimer = T.idleFireRetry;
@@ -819,9 +874,67 @@
     }
     this.bullets = this.bullets.filter(function (b) { return !b.dead; });
 
+    // v9：精英/Boss 周期开火（敌弹慢，玩家可躲）
+    for (var efi = 0; efi < this.enemies.length; efi++) {
+      var fe = this.enemies[efi];
+      if (fe.dead || (fe.kind !== 'sequence' && fe.kind !== 'elite' && fe.kind !== 'boss')) continue;
+      if (fe.fireTimer === undefined) fe.fireTimer = T.enemyFireMin + Math.random() * 2;
+      fe.fireTimer -= dt;
+      if (fe.fireTimer <= 0) {
+        fe.fireTimer = T.enemyFireGap;
+        this._spawnEnemyBullet(fe);
+        if (fe.kind === 'boss') { this._spawnEnemyBullet(fe); }
+      }
+    }
+    // 敌弹更新：命中玩家（非无敌）扣一次容错，否则越过底线消失
+    var ebKillY = this.H * T.killZoneRatio + 40;
+    for (var ebi = this.enemyBullets.length - 1; ebi >= 0; ebi--) {
+      var eb = this.enemyBullets[ebi];
+      eb.x += eb.vx * dt; eb.y += eb.vy * dt; eb.life -= dt;
+      var pdx = eb.x - this.player.x, pdy = eb.y - this.player.y;
+      var pr = (eb.r + 12);
+      if (this.player.invincible <= 0 && pdx * pdx + pdy * pdy < pr * pr) {
+        this.enemyBullets.splice(ebi, 1);
+        this.missed++;
+        this.combo = 0;
+        this.player.invincible = 1.2;
+        this._shake(T.shakeHeavy);
+        this.audio.fail();
+        this._float(this.player.x, this.player.y - 50, '中弹!', '#f87171', 20);
+        this._emit('miss', { missed: this.missed, maxMiss: this.maxMiss });
+        if (this.missed >= this.maxMiss) { this._gameOver(false); return; }
+        continue;
+      }
+      if (eb.life <= 0 || eb.y > ebKillY || eb.x < -40 || eb.x > this.W + 40) this.enemyBullets.splice(ebi, 1);
+    }
+    // 火力道具更新：下落到玩家附近即拾取
+    for (var pui = this.powerups.length - 1; pui >= 0; pui--) {
+      var pu = this.powerups[pui];
+      pu.t += dt; pu.y += pu.vy * dt;
+      var udx = pu.x - this.player.x, udy = pu.y - this.player.y;
+      if (udx * udx + udy * udy < 26 * 26) {
+        this.powerups.splice(pui, 1);
+        this.powerLevel = Math.min(T.powerMax, this.powerLevel + 1);
+        this.powerTimer = T.powerDuration;
+        this.audio.pickup ? this.audio.pickup() : this.audio.combo(2);
+        this._float(this.player.x, this.player.y - 55, '火力 +' + this.powerLevel, '#fbbf24', 18);
+        continue;
+      }
+      if (pu.y > ebKillY) this.powerups.splice(pui, 1);
+    }
+
     // 更新特效
     this.particles.forEach(function (p) { p.update(dt); });
     this.particles = this.particles.filter(function (p) { return p.life > 0; });
+    // v9：冲击波环（放大 + 淡出）+ Pixelfx 像素爆炸
+    for (var ri = this.rings.length - 1; ri >= 0; ri--) {
+      var ring = this.rings[ri];
+      ring.life -= dt;
+      if (ring.life <= 0) { this.rings.splice(ri, 1); continue; }
+      var k = 1 - ring.life / ring.max;
+      ring.r = ring.r0 + (ring.r1 - ring.r0) * (1 - Math.pow(1 - k, 3));
+    }
+    if (this.pixelFx) this.pixelFx.update(dt);
     this.floats.forEach(function (f) { f.update(dt); });
     this.floats = this.floats.filter(function (f) { return f.life > 0; });
     this.lightnings.forEach(function (l) { l.update(dt); });
@@ -833,7 +946,8 @@
     this._updateCandidates();
     this._emit('tick', {
       score: this.score, combo: this.combo, kills: this.kills,
-      missed: this.missed, maxMiss: this.maxMiss, elapsed: this.elapsed
+      missed: this.missed, maxMiss: this.maxMiss, elapsed: this.elapsed,
+      bombs: this.bombs, bombCd: Math.max(0, this.bombCd), power: this.powerLevel
     });
   };
 
@@ -1086,7 +1200,8 @@
 
     this.audio.slash(this.combo);
     if (crit) this.audio.crit();
-    if (this.combo > 0 && this.combo % 5 === 0) this.audio.combo(this.combo / 5);
+    // v9：每 3 连递进一个音阶，连得越久音越高（打飞机的「连锁爽感」）
+    if (this.combo > 0 && this.combo % 3 === 0) this.audio.combo(this.combo / 3);
 
     this.flash = Math.max(this.flash, 0.6);
     this._shake(count > 1 ? T.shakeHeavy : T.shakeLight);
@@ -1107,11 +1222,19 @@
 
   Engine.prototype._killEnemy = function (e, byChar) {
     e.dead = true;
-    this._burst(e.x, e.y, e.color, T.particleCount, 1);
-    this.audio.explode();
+    // v9：分级表现。Boss 用大爆炸 + 大冲击波，精英中爆炸，普通小爆炸。
+    var big = e.kind === 'boss';
+    var mid = e.kind === 'sequence' || e.kind === 'elite';
+    var size = big ? 'large' : (mid ? 'med' : 'small');
+    this._burst(e.x, e.y, e.color, big ? T.particleCount * 2 : T.particleCount, big ? 1.4 : 1);
+    this._ring(e.x, e.y, big ? 110 : (mid ? 70 : 46), e.color);
+    if (this.pixelFx) this.pixelFx.spawn(big ? 'crit' : 'explode', e.x, e.y);
+    this.audio.explode(size);
     if (!byChar) {
       this.score += Math.round(20 * this.difficulty.scoreMul);
       this._float(e.x, e.y, '+' + Math.round(20 * this.difficulty.scoreMul), '#94a3b8', 14);
+      // v9：自动射击击杀普通怪按概率掉火力道具（打字秒杀不掉，防止刷道具架空核心玩法）
+      if (!mid && !big && Math.random() < T.powerDropRate) this._spawnPowerup(e.x, e.y);
     }
   };
 
@@ -1119,12 +1242,73 @@
     for (var i = 0; i < count; i++) {
       var a = Math.random() * Math.PI * 2;
       var sp = rand(60, 220) * (power || 1);
+      // v9：粒子带重力与阻尼，白色高光先消失露出本色（AirStrike 的做法）
       this.particles.push(new Particle(x, y, Math.cos(a) * sp, Math.sin(a) * sp,
         color, rand(2, 5), rand(0.3, 0.7)));
     }
   };
 
+  // v9：冲击波环。从 r0 扩到 r1，白色起手后转本色，配合爆炸音的「轰」
+  Engine.prototype._ring = function (x, y, r1, color) {
+    this.rings.push({ x: x, y: y, r: 3, r0: 3, r1: r1, life: 0.32, max: 0.32, color: color || '#fde047' });
+  };
+
+  // v9：炸弹清屏。特效华丽但不改变打字核心：只清场，不扣连击、不直接通关。
+  Engine.prototype.useBomb = function () {
+    if (this.state !== 'playing' || this.bombs <= 0 || this.bombCd > 0) return false;
+    this.bombs--;
+    this.bombCd = T.bombCooldown;
+    var self = this;
+    var cleared = 0;
+    this.enemies.slice().forEach(function (e) {
+      if (e.dead) return;
+      var dx = e.x - self.player.x, dy = e.y - self.player.y;
+      if (dx * dx + dy * dy <= T.bombRadius * T.bombRadius) {
+        self._killEnemy(e, true);
+        self._afterKill(1, false, e.text);
+        cleared++;
+      }
+    });
+    // 清掉所有敌弹，给玩家喘息
+    this.enemyBullets.length = 0;
+    this._ring(this.player.x, this.player.y, T.bombRadius * 1.2, '#fff');
+    this._ring(this.player.x, this.player.y, T.bombRadius * 0.8, '#fbbf24');
+    if (this.pixelFx) this.pixelFx.spawn('crit', this.player.x, this.player.y);
+    this.audio.explode('large');
+    this.flash = Math.max(this.flash, 0.9);
+    this._shake(T.shakeHeavy * 2);
+    this._float(this.player.x, this.player.y - 70, 'BOMB! ×' + cleared, '#fde047', 24);
+    this._emit('bomb', { left: this.bombs, cleared: cleared });
+    return true;
+  };
+
+  // v9：火力道具。击杀普通怪按概率掉落，落在底线上消失。
+  Engine.prototype._spawnPowerup = function (x, y) {
+    this.powerups.push({ x: x, y: y, vy: 70, t: 0 });
+  };
+
+  // v9：敌弹。只有精英/Boss 发射，速度慢，给玩家可读的反应时间。
+  Engine.prototype._spawnEnemyBullet = function (e) {
+    var dx = this.player.x - e.x, dy = this.player.y - e.y;
+    var d = Math.sqrt(dx * dx + dy * dy) || 1;
+    var sp = T.enemyBulletSpeed;
+    this.enemyBullets.push({
+      x: e.x, y: e.y + 12,
+      vx: dx / d * sp, vy: dy / d * sp,
+      r: 5, life: 8
+    });
+  };
+
   Engine.prototype._float = function (x, y, text, color, size) {
+    // v9：同帧多个浮字自动错开，避免「BOMB! / +150 / 火力+1」叠成一团
+    var now = this.time;
+    if (this._lastFloatAt === now) {
+      this._floatStack = (this._floatStack || 0) + 1;
+      y -= (this._floatStack % 4) * 20;
+    } else {
+      this._lastFloatAt = now;
+      this._floatStack = 0;
+    }
     this.floats.push(new FloatText(x, y, text, color, size));
   };
 
@@ -1214,9 +1398,44 @@
     // 实体
     this.bullets.forEach(function (b) { b.draw(ctx); });
     this.charBullets.forEach(function (b) { b.draw(ctx); });
+    // v9：敌弹（红色，必须最醒目）+ 火力道具（金色 P）
+    this.enemyBullets.forEach(function (eb) {
+      ctx.save();
+      ctx.fillStyle = '#ef4444';
+      ctx.shadowColor = '#f87171'; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(eb.x - 1, eb.y - 1, 1.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    });
+    this.powerups.forEach(function (pu) {
+      ctx.save();
+      var pulse = 0.8 + Math.sin(pu.t * 6) * 0.2;
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = '#fbbf24';
+      ctx.shadowColor = '#fde047'; ctx.shadowBlur = 14;
+      ctx.fillRect(pu.x - 9, pu.y - 9, 18, 18);
+      ctx.fillStyle = '#1c1917';
+      ctx.font = 'bold 15px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.shadowBlur = 0;
+      ctx.fillText('P', pu.x, pu.y + 1);
+      ctx.restore();
+    });
     this.enemies.forEach(function (e) { e.draw(ctx); });
     this.lightnings.forEach(function (l) { l.draw(ctx); });
     this.particles.forEach(function (p) { p.draw(ctx); });
+    // v9：冲击波环 + Pixelfx 像素爆炸（画在粒子之上、玩家之下，不遮字）
+    for (var rdi = 0; rdi < this.rings.length; rdi++) {
+      var rr = this.rings[rdi];
+      var a = clamp(rr.life / rr.max, 0, 1);
+      ctx.globalAlpha = a * 0.85;
+      ctx.strokeStyle = a > 0.5 ? '#fff' : rr.color;
+      ctx.lineWidth = 1 + a * 2.5;
+      ctx.beginPath(); ctx.arc(rr.x, rr.y, rr.r, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    if (this.pixelFx) this.pixelFx.draw(ctx);
     this._drawPlayer(ctx);
     this._drawBattlePets(ctx);
     this.floats.forEach(function (f) { f.draw(ctx); });
@@ -1235,24 +1454,51 @@
     ctx.restore();
 
     // 全屏闪光
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (this.flash > 0) {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalAlpha = clamp(this.flash, 0, 1) * 0.55;
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-      ctx.globalAlpha = 1;
     }
+    // v9：CRT 扫描线，给像素画面加街机质感（很淡，不影响字符识别）
+    if (this.scanlines !== false) {
+      ctx.globalAlpha = 0.035;
+      ctx.fillStyle = '#000';
+      for (var sy0 = 0; sy0 < this.canvas.height; sy0 += 3) ctx.fillRect(0, sy0, this.canvas.width, 1);
+    }
+    ctx.globalAlpha = 1;
   };
 
+  // v9：三层视差卷轴。远星最慢、中云次之、近地形最快，营造经典打飞机的纵深。
   Engine.prototype._drawStars = function (ctx) {
     var self = this;
+    // 远景星：保留原来的星，但部分做成 2px 像素方块（不是圆），更街机
     this.stars.forEach(function (s) {
       var y = (s.y + self.bgPhase * s.v) % self.H;
       ctx.globalAlpha = 0.3 + s.s * 0.25;
-      ctx.fillStyle = '#cbd5e1';
-      ctx.beginPath();
-      ctx.arc(s.x, y, s.s, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = s.s > 1.6 ? '#fff' : '#cbd5e1';
+      if (s.s > 1.6) ctx.fillRect(Math.round(s.x), Math.round(y), 2, 2);
+      else { ctx.beginPath(); ctx.arc(s.x, y, s.s, 0, Math.PI * 2); ctx.fill(); }
+    });
+    // 中景：像素云带，缓慢向下卷动（用矩形拼出阶梯状边缘）
+    this.clouds.forEach(function (c) {
+      var cy = (c.y + self.bgPhase * c.v) % (self.H + 80) - 40;
+      ctx.globalAlpha = c.a;
+      ctx.fillStyle = '#7dd3fc';
+      var px = Math.round(c.x), py = Math.round(cy);
+      ctx.fillRect(px, py, Math.round(c.s), 5);
+      ctx.fillRect(px + 6, py - 5, Math.round(c.s * 0.5), 5);
+      ctx.fillRect(px - 4, py + 5, Math.round(c.s * 0.7), 4);
+    });
+    // 近景：底部地形剪影，快速掠过，给「在飞」的强暗示
+    this.terrain.forEach(function (t) {
+      var ty = (t.y + self.bgPhase * t.v) % (self.H + 120) - 60;
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = '#1e3a5f';
+      var px = Math.round(t.x), py = Math.round(ty);
+      ctx.fillRect(px, py, Math.round(t.w), Math.round(t.h));
+      ctx.fillRect(px + 8, py - 6, Math.round(t.w * 0.6), 6);
+      ctx.fillRect(px - 6, py + 4, Math.round(t.w * 0.45), 5);
     });
     ctx.globalAlpha = 1;
   };
@@ -1260,27 +1506,24 @@
   Engine.prototype._drawPlayer = function (ctx) {
     var p = this.player;
     ctx.save();
-    ctx.translate(p.x, p.y);
     if (p.invincible > 0 && Math.floor(this.time * 12) % 2 === 0) ctx.globalAlpha = 0.4;
-    // 尾焰
-    var flame = 10 + Math.sin(this.time * 20) * 4;
-    ctx.fillStyle = '#f59e0b';
-    ctx.shadowColor = '#fb923c';
-    ctx.shadowBlur = 12;
-    ctx.beginPath();
-    ctx.moveTo(-8, 12); ctx.lineTo(0, 12 + flame); ctx.lineTo(8, 12); ctx.closePath();
-    ctx.fill();
-    // 机身
-    ctx.fillStyle = '#e2e8f0';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
-    ctx.shadowColor = '#38bdf8';
-    ctx.shadowBlur = 14;
-    ctx.beginPath();
-    ctx.moveTo(0, -18); ctx.lineTo(16, 14); ctx.lineTo(0, 8); ctx.lineTo(-16, 14);
-    ctx.closePath();
-    ctx.fill(); ctx.stroke();
-    ctx.shadowBlur = 0;
+    // v9：像素战机 + 像素尾焰，替代原来的矢量三角机
+    if (TS.PixelArt) {
+      TS.PixelArt.flame(ctx, p.x, p.y + 10, this.time, '#fb923c');
+      TS.PixelArt.draw(ctx, 'ship', p.x, p.y, 2.1);
+    } else {
+      // 降级：原来的矢量机
+      ctx.translate(p.x, p.y);
+      var flame = 10 + Math.sin(this.time * 20) * 4;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(-8, 12); ctx.lineTo(0, 12 + flame); ctx.lineTo(8, 12); ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#e2e8f0'; ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -18); ctx.lineTo(16, 14); ctx.lineTo(0, 8); ctx.lineTo(-16, 14);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
     ctx.globalAlpha = 1;
     ctx.restore();
   };

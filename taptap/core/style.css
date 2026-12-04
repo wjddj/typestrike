@@ -731,3 +731,18 @@ html, body {
   background: linear-gradient(180deg, #4ade80, #16a34a); color: #04250f;
   font-weight: 800; font-size: 12px;
 }
+
+/* ===== v9 街机手感：像素化 + 炸弹按钮 ===== */
+#ts-canvas { image-rendering: pixelated; }
+.ts-bomb-btn {
+  padding: 4px 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid rgba(251, 191, 36, .55);
+  background: linear-gradient(135deg, rgba(251, 191, 36, .28), rgba(249, 115, 22, .22));
+  color: #fde68a; font-size: 12px; font-weight: 800;
+  text-shadow: 0 1px 3px rgba(0,0,0,.6);
+  transition: transform .1s, filter .15s;
+}
+.ts-bomb-btn:hover:not(:disabled) { filter: brightness(1.25); transform: translateY(-1px); }
+.ts-bomb-btn:active:not(:disabled) { transform: scale(.94); }
+.ts-bomb-btn.cooling { opacity: .42; cursor: not-allowed; filter: grayscale(.6); }
+.ts-metric.power { color: #fbbf24; text-shadow: 0 0 8px rgba(251,191,36,.5); }

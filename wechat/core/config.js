@@ -216,6 +216,16 @@
       shakeLight: 2,          // 震屏强度
       shakeHeavy: 6,
       particleCount: 16,      // 爆炸粒子数
+      // v9 玩法手感：炸弹 / 武器道具 / 敌机弹幕
+      bombCount: 3,           // 每局炸弹数
+      bombCooldown: 2.5,      // 炸弹冷却（秒）
+      bombRadius: 260,        // 清屏半径（逻辑像素）
+      powerDropRate: 0.14,    // 击杀掉落火力道具概率（仅普通怪）
+      powerMax: 4,            // 火力等级上限（每级 +1 发齐射）
+      powerDuration: 18,      // 火力道具持续时间（秒）
+      enemyBulletSpeed: 150,  // 敌弹速度 px/s（慢，给玩家反应时间）
+      enemyFireMin: 6,        // 精英/Boss 首次开火延迟（秒）
+      enemyFireGap: 4.5,      // 敌弹间隔（秒）
       comboThreshold: 5,      // 连击火焰阈值
       bulletSpeed: 620,       // 子弹速度 px/s
       playerSpeed: 340,       // 玩家移动速度 px/s

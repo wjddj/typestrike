@@ -703,6 +703,23 @@
     ctx.fillStyle = this.fireMode === 'input' ? '#fbbf24' : '#e879f9';
     ctx.font = '12px system-ui, sans-serif';
     ctx.fillText(this.fireMode === 'input' ? '输入发射·秒杀' : '自动射击', 16, 86);
+    // v9：炸弹按钮（右上角，避开连击数字）
+    var self = this;
+    var bx = W - 104, by = 40, bw = 88, bh = 34;
+    var usable = e.bombs > 0 && e.bombCd <= 0;
+    ctx.fillStyle = usable ? 'rgba(251,191,36,0.3)' : 'rgba(100,100,100,0.2)';
+    ctx.strokeStyle = usable ? '#fbbf24' : '#64748b';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 8);
+    else ctx.rect(bx, by, bw, bh);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = usable ? '#fde68a' : '#94a3b8';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('✸ 炸弹 ' + e.bombs, bx + bw / 2, by + bh / 2);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    this.buttons.push({ label: '', x: bx, y: by, w: bw, h: bh, action: function () { self.engine.useBomb(); }, style: 'normal', silent: true });
     // 连击
     if (e.combo > 1) {
       ctx.textAlign = 'right';

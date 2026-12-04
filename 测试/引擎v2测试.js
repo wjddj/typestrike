@@ -55,7 +55,7 @@ function eq(name, got, want) {
 }
 
 try {
-  ['config.js','data.js','economy.js','pet.js','growth.js','pronunciation.js','audio.js','engine.js'].forEach(load);
+  ['config.js','data.js','economy.js','pet.js','growth.js','pronunciation.js','audio.js','pixel-art.js','engine.js'].forEach(load);
   const TS = sandbox.TypeStrike;
 
   function newEngine() {
@@ -366,6 +366,62 @@ try {
       { q: 0 }, { q: 1 }, { q: 2 }, { q: 3 }] });
     return gp.battlePets.length === 2;
   })());
+
+  // ---------- v9 街机手感：炸弹 / 火力道具 / 敌弹 / 像素美术 ----------
+  console.log('== v9 炸弹清屏与冷却 ==');
+  const vb = newEngine();
+  vb.start({ difficulty: TS.config.DIFFICULTY.easy });
+  vb.enemies = [];
+  for (let i = 0; i < 3; i++) { vb._spawnEnemy(); vb.enemies[i].x = vb.player.x + (i - 1) * 20; vb.enemies[i].y = vb.player.y - 100; }
+  vb.enemyBullets = [{ x: vb.player.x, y: vb.player.y - 40, vx: 0, vy: 0, r: 5, life: 2 }];
+  const beforeBomb = vb.enemies.length;
+  eq('炸弹前有 3 只怪', beforeBomb, 3);
+  ok('炸弹可用', vb.useBomb() === true);
+  eq('炸弹清掉范围内怪', vb.enemies.filter(e => !e.dead).length, 0);
+  eq('敌弹被清空', vb.enemyBullets.length, 0);
+  eq('炸弹数减少', vb.bombs, TS.config.TUNING.bombCount - 1);
+  ok('冷却中不能再用', vb.useBomb() === false);
+  vb.bombCd = 0;
+  ok('冷却结束后可用', vb.useBomb() === true);
+
+  console.log('== v9 火力道具与敌弹 ==');
+  const vp = newEngine();
+  vp.start({ difficulty: TS.config.DIFFICULTY.easy });
+  eq('初始火力 0', vp.powerLevel, 0);
+  vp._spawnPowerup(vp.player.x, vp.player.y);
+  eq('道具已生成', vp.powerups.length, 1);
+  vp._update(0.016);
+  eq('拾取后火力 +1', vp.powerLevel, 1);
+  ok('火力有时限', vp.powerTimer > 0);
+  // 敌弹：精英开火后生成，命中未无敌玩家扣容错
+  const ve = newEngine();
+  ve.start({ difficulty: TS.config.DIFFICULTY.easy });
+  ve.enemies = [];
+  ve._spawnEnemy();
+  const elite = ve.enemies[0];
+  elite.kind = 'elite'; elite.fireTimer = 0;
+  ve._update(0.016);
+  ok('精英发射敌弹', ve.enemyBullets.length > 0);
+  ve.player.invincible = 0;
+  const missBefore = ve.missed;
+  ve.enemyBullets[0].x = ve.player.x;
+  ve.enemyBullets[0].y = ve.player.y;
+  ve._update(0.016);
+  ok('敌弹命中扣容错', ve.missed === missBefore + 1);
+  ok('中弹后有无敌时间', ve.player.invincible > 0);
+
+  console.log('== v9 像素美术与冲击波环 ==');
+  ok('像素美术模块存在', !!TS.PixelArt);
+  ok('战机图案 11 列', TS.PixelArt.SHIP[0].length === 11);
+  ok('敌机图案存在', !!TS.PixelArt.FOE_A && !!TS.PixelArt.FOE_C);
+  const vr = newEngine();
+  vr.start({ difficulty: TS.config.TUNING && TS.config.DIFFICULTY.easy });
+  vr._ring(100, 100, 50, '#fff');
+  eq('冲击波环已添加', vr.rings.length, 1);
+  vr._update(0.1);
+  ok('冲击波环在扩散', vr.rings[0].r > 3);
+  for (let i = 0; i < 10; i++) vr._update(0.1);
+  eq('冲击波环到期消失', vr.rings.length, 0);
 
 } catch (err) {
   fail++;

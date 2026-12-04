@@ -280,6 +280,9 @@
       boss: function (d) { self._toast('BOSS 来袭！按顺序击中字符'); },
       result: function (d) { self._onResult(d); }
     };
+    // v9：炸弹按钮（空格键在引擎里绑定）
+    var bombBtn = this.root.querySelector('#ts-bomb-btn');
+    if (bombBtn) bombBtn.onclick = function () { self.engine.useBomb(); };
   };
 
   // ---------- 显示切换 ----------
@@ -424,6 +427,15 @@
       var left = Math.max(0, d.maxMiss - d.missed);
       miss.textContent = '容错 ' + left;
       miss.classList.toggle('danger', left <= 1);
+    }
+    // v9：炸弹数量与冷却
+    var bomb = this.root.querySelector('#ts-bomb-num');
+    var bombBtn = this.root.querySelector('#ts-bomb-btn');
+    if (bomb) bomb.textContent = d.bombs === undefined ? 3 : d.bombs;
+    if (bombBtn) {
+      var cooling = (d.bombCd || 0) > 0;
+      bombBtn.classList.toggle('cooling', cooling || d.bombs <= 0);
+      bombBtn.disabled = cooling || d.bombs <= 0;
     }
   };
 
