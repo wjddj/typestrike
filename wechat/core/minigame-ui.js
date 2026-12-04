@@ -17,8 +17,11 @@
     this.profile = this.storage.loadProfile();
     // v2：初始化经济/成长/宠物存档并恢复体力
     if (TS.Economy) { TS.Economy.ensure(this.profile); TS.Growth.ensure(this.profile); TS.Pet.ensure(this.profile); TS.Economy.recover(this.profile); }
+    // v7：读音默认关闭，玩家可在每张关卡卡片右上角点开
+    if (this.profile.speakEnabled === undefined) this.profile.speakEnabled = false;
     this.fireMode = 'auto';
     this.engine = new TS.Engine(canvas, { platform: platform });
+    this.engine.pronunciation.setEnabled(this.profile.speakEnabled);
     // 小游戏无 TTS：读音降级为显示大字提示（引擎会 emit，这里简单 toast）
     if (TS.Pronunciation) {
       this.engine.pronunciation.setCustom(function (text) { /* 小游戏无语音，视觉提示已在粒子/飘字体现 */ });
@@ -367,15 +370,28 @@
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(x, cardY, cardW, cardH, 11); else ctx.rect(x, cardY, cardW, cardH);
         ctx.stroke();
-        // 奖牌
-        var mw = Math.min(11, cardW / 5);
+        // 奖牌（左移，给右上角读音开关让位）
+        var mw = Math.min(9, cardW / 6);
         for (var m = 0; m < 3; m++) {
-          var mx = x + cardW / 2 + (m - 1) * (mw + 3);
+          var mx = x + cardW / 2 - 8 + (m - 1) * (mw + 2);
           ctx.beginPath(); ctx.arc(mx, cardY + 10, mw / 2, 0, Math.PI * 2);
           ctx.fillStyle = m < st ? '#fbbf24' : 'rgba(8,14,30,0.75)';
           ctx.fill();
           if (m < st) { ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 1; ctx.stroke(); }
         }
+        // 读音开关（每张卡右上角，默认🔇，点一下开）
+        var speakOn = !!self.profile.speakEnabled;
+        var sx = x + cardW - 10, sy = cardY + 10;
+        ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+        ctx.fillStyle = speakOn ? 'rgba(8,47,73,0.95)' : 'rgba(2,6,18,0.9)'; ctx.fill();
+        ctx.strokeStyle = speakOn ? '#22d3ee' : 'rgba(148,163,184,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = speakOn ? '#67e8f9' : '#94a3b8';
+        ctx.font = '10px system-ui, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(speakOn ? '🔊' : '🔇', sx, sy + 3);
+        self.buttons.push({
+          label: '', x: sx - 9, y: sy - 9, w: 18, h: 18, style: 'normal',
+          action: function () { self._toggleSpeak(); }
+        });
         // 名牌
         ctx.fillStyle = 'rgba(4,8,20,0.9)';
         ctx.fillRect(x, cardY + cardH - 26, cardW, 26);
@@ -386,9 +402,22 @@
           ctx.fillStyle = '#fbbf24'; ctx.font = '9px system-ui, sans-serif';
           ctx.fillText(st + '★', x + cardW / 2, cardY + cardH - 3);
         }
-        if (!unlocked) {
-          ctx.fillStyle = '#94a3b8'; ctx.font = 'bold 12px system-ui, sans-serif';
-          ctx.fillText('锁', x + cardW / 2, cardY + cardH / 2 + 4);
+        // 卡片下方：通关可扫荡 / 当前挑战中 / 未解锁显示「未待解锁」
+        var fy = cardY + cardH + 4;
+        if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(x, fy, cardW, 18, 5); }
+        else { ctx.beginPath(); ctx.rect(x, fy, cardW, 18); }
+        ctx.fillStyle = cleared ? '#f59e0b'
+          : (unlocked ? 'rgba(8,47,73,0.75)' : 'rgba(15,23,42,0.85)');
+        ctx.fill();
+        ctx.fillStyle = cleared ? '#3b2405' : (unlocked ? '#67e8f9' : '#94a3b8');
+        ctx.font = 'bold ' + Math.max(8, Math.min(10, cardW / 6)) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(cleared ? '扫荡' : (unlocked ? '挑战中' : '未待解锁'), x + cardW / 2, fy + 13);
+        if (cleared) {
+          self.buttons.push({
+            label: '', x: x, y: fy, w: cardW, h: 18, style: 'normal',
+            action: function () { self._sweepLevel(ch.id, idx); }
+          });
         }
         // 命中区（不绘制背景）
         self.buttons.push({
@@ -412,12 +441,12 @@
     // 提示 + 扫荡
     ctx.textAlign = 'center';
     ctx.fillStyle = '#94a3b8'; ctx.font = '11px system-ui, sans-serif';
-    ctx.fillText(this._chapterUnlocked(ch.id) ? '点亮一关，下一关自动连通' : '通关上一章最后一关解锁本章', W / 2, cardY + cardH + 22);
+    ctx.fillText(this._chapterUnlocked(ch.id) ? '点亮一关，下一关自动连通' : '通关上一章最后一关解锁本章', W / 2, cardY + cardH + 34);
 
     var swLeft = TS.Economy ? TS.Economy.sweepLeft(this.profile) : 0;
     var swLimit = TS.Economy ? TS.Economy.sweepLimit(this.profile) : 3;
     var bwx = Math.min(W - 50, 360), bxx = (W - bwx) / 2;
-    var swY = cardY + cardH + 34;
+    var swY = cardY + cardH + 46;
     this._button('扫荡 ' + swLeft + '/' + swLimit + ' 次', bxx, swY, bwx * 0.6 - 4, 34, function () {
       for (var c = 1; c <= CFG.CHAPTERS.length; c++) {
         for (var l = 0; l < CFG.LEVELS_PER_CHAPTER; l++) {
@@ -467,7 +496,8 @@
     this.lastDiff = diff;
     this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(chapterId, this.selLevel || 0),
       mode: 'level', fireMode: this.fireMode, chapterId: chapterId,
-      charStats: this.profile.playerStats ? this.profile.playerStats.final : null });
+      charStats: this.profile.playerStats ? this.profile.playerStats.final : null,
+      speakEnabled: !!this.profile.speakEnabled });
   };
 
   MiniApp.prototype._drawDaily = function (ctx, W, H) {
@@ -489,20 +519,46 @@
     if (!this._payStamina('daily')) return;
     this.lastDiff = diff;
     this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(7, 4),
-      mode: 'daily', seed: CFG.dailySeed(), fireMode: this.fireMode });
+      mode: 'daily', seed: CFG.dailySeed(), fireMode: this.fireMode,
+      speakEnabled: !!this.profile.speakEnabled });
   };
 
   MiniApp.prototype._startEndless = function () {
     if (!this._payStamina('endless')) return;
     this.engine.start({ difficulty: CFG.DIFFICULTY.hard,
       charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english),
-      mode: 'endless', fireMode: this.fireMode });
+      mode: 'endless', fireMode: this.fireMode,
+      speakEnabled: !!this.profile.speakEnabled });
   };
 
   MiniApp.prototype._toggleFireMode = function () {
     this.fireMode = this.fireMode === 'auto' ? 'input' : 'auto';
     this.engine.setFireMode(this.fireMode);
     this._toast(this.fireMode === 'input' ? '输入发射：命中秒杀×1.5' : '自动射击');
+  };
+
+  // v7：读音默认关闭，每张关卡卡片右上角点一下切换
+  MiniApp.prototype._toggleSpeak = function () {
+    this.profile.speakEnabled = !this.profile.speakEnabled;
+    this.storage.saveProfile(this.profile);
+    if (this.engine && this.engine.pronunciation) {
+      this.engine.pronunciation.setEnabled(this.profile.speakEnabled);
+    }
+    this._toast(this.profile.speakEnabled ? '读音已开启' : '读音已关闭');
+  };
+
+  // v7：扫荡指定关卡（卡片下方按钮）
+  MiniApp.prototype._sweepLevel = function (chapterId, levelIndex) {
+    var p = this.profile;
+    var r = TS.Economy.doSweep(p, chapterId, levelIndex, 'normal');
+    if (!r.ok) {
+      this._toast(r.reason === 'sweep_limit' ? '今日扫荡次数已用完'
+        : (r.reason === 'not_cleared' ? '该关未通关，不能扫荡' : '体力不足'));
+      return;
+    }
+    TS.Growth.gainExp(p, r.exp);
+    this.storage.saveProfile(p);
+    this._toast('扫荡完成：+' + r.coins + '金币 +' + r.exp + '经验（剩 ' + r.left + ' 次）');
   };
 
   // 扫荡本章已通关的关卡（用户要求：每天3次/广告+1/上限5）
@@ -608,7 +664,8 @@
     this._button('再来一局', bx, y, bw, 50, function () {
       if (d.mode === 'daily') self._startDaily(self.lastDiff);
       else if (d.mode === 'endless') self.engine.start({ difficulty: CFG.DIFFICULTY.hard,
-        charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english), mode: 'endless' });
+        charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english), mode: 'endless',
+        fireMode: self.fireMode, speakEnabled: !!self.profile.speakEnabled });
       else self._start(self.selChapter, self.lastDiff);
     }, 'primary');
     this._button('看广告 · 分数翻倍 ×2', bx, y + 62, bw, 50, function () {

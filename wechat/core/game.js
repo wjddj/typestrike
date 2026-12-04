@@ -19,8 +19,11 @@
     TS.Growth.ensure(this.profile);
     TS.Pet.ensure(this.profile);
     TS.Economy.recover(this.profile);
+    // v7：读音默认关闭，玩家可在每张关卡卡片右上角点开
+    if (this.profile.speakEnabled === undefined) this.profile.speakEnabled = false;
     this.storage.saveProfile(this.profile);
     this.engine = new TS.Engine(this.canvas, { platform: this.platform });
+    this.engine.pronunciation.setEnabled(this.profile.speakEnabled);
     this.fireMode = 'auto';             // 玩家选择的发射模式
     this.currentLevel = null;
     this.currentDifficulty = CFG.DIFFICULTY.easy;
@@ -55,6 +58,19 @@
       var a = this.engine && this.engine.audio;
       if (a && a.enabled !== false) fn(a);
     } catch (e) { /* 音效失败不影响玩法 */ }
+  };
+
+  // ---------- 读音开关（v7）----------
+  // 默认关闭；开关画在每张关卡卡片右上角，状态存 profile 跨会话保留。
+  GameApp.prototype._speakEnabled = function () { return !!this.profile.speakEnabled; };
+  GameApp.prototype._toggleSpeak = function () {
+    this.profile.speakEnabled = !this.profile.speakEnabled;
+    this.storage.saveProfile(this.profile);
+    if (this.engine && this.engine.pronunciation) {
+      this.engine.pronunciation.setEnabled(this.profile.speakEnabled);
+    }
+    this._renderLevels();
+    this._toast(this.profile.speakEnabled ? '读音已开启' : '读音已关闭');
   };
 
   // ---------- 调试面板（v6）----------
@@ -273,7 +289,8 @@
       mode: 'level',
       fireMode: this.fireMode,
       chapterId: chapterId,
-      charStats: this.profile.playerStats.final
+      charStats: this.profile.playerStats.final,
+      speakEnabled: this._speakEnabled()
     });
     this._setLevelInfo(chapterId, levelIndex, difficulty);
     this._renderMetrics();
@@ -290,7 +307,8 @@
       charPool: CFG.getCharPool(7, 4),
       mode: 'daily',
       seed: CFG.dailySeed(),
-      fireMode: this.fireMode
+      fireMode: this.fireMode,
+      speakEnabled: this._speakEnabled()
     });
     this._setLevelInfo(0, 0, difficulty, '每日挑战 ' + CFG.dailySeed());
   };
@@ -304,7 +322,8 @@
       difficulty: CFG.DIFFICULTY.hard,
       charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english),
       mode: 'endless',
-      fireMode: this.fireMode
+      fireMode: this.fireMode,
+      speakEnabled: this._speakEnabled()
     });
     this._setLevelInfo(0, 0, CFG.DIFFICULTY.hard, '无尽模式');
   };
@@ -627,6 +646,7 @@
     var chId = this.uiChapter;
     var ch = CFG.CHAPTERS[chId - 1];
     var levels = CFG.LEVELS_PER_CHAPTER;
+    var speakOn = this._speakEnabled();
     var html = '';
 
     // 章节切换条
@@ -659,15 +679,22 @@
       var cls = 'ts-stage-card' + (cleared ? ' cleared' : '') + (current ? ' current' : '') + (unlocked ? '' : ' locked');
       var medals = '';
       for (var m = 0; m < 3; m++) medals += '<i class="' + (m < st ? 'on' : '') + '"></i>';
+      // 卡片下方：通关的可直接扫荡；当前关提示挑战中；其余显示未待解锁
+      var foot = cleared
+        ? '<button class="ts-stage-foot sweep" data-sweep-ch="' + ch.id + '" data-sweep-lv="' + i + '">扫荡</button>'
+        : (unlocked ? '<span class="ts-stage-foot cur">挑战中</span>'
+          : '<span class="ts-stage-foot lock">未待解锁</span>');
       html += '<div class="ts-stage-cell">' +
         '<button class="' + cls + '" data-ch="' + ch.id + '" data-lv="' + i + '" ' +
         (unlocked ? '' : 'disabled ') + 'style="--ch-color:' + ch.color + '">' +
         '<span class="ts-stage-medals">' + medals + '</span>' +
         '<span class="ts-stage-art">' + TS.Assets.stageSvg(ch.id, i) + '</span>' +
-        (unlocked ? '' : '<span class="ts-stage-lock">锁</span>') +
         '<span class="ts-stage-plate">第 ' + (i + 1) + ' 关' +
         (cleared ? '<em>' + st + '★</em>' : '') + '</span>' +
         '</button>' +
+        '<button class="ts-stage-sound' + (speakOn ? ' on' : '') + '" data-sound="1" title="' +
+        (speakOn ? '读音已开启，点击关闭' : '读音已关闭，点击开启') + '">' + (speakOn ? '🔊' : '🔇') + '</button>' +
+        foot +
         '</div>';
       // 连接箭头：前一关点亮才连上（用户要求「一个关卡点亮后才能自动连接后续关卡」）
       if (i < levels - 1) {
@@ -698,6 +725,15 @@
     box.querySelectorAll('.ts-stage-card').forEach(function (b) {
       b.onclick = function () {
         self._openDifficulties(parseInt(b.dataset.ch, 10), parseInt(b.dataset.lv, 10));
+      };
+    });
+    box.querySelectorAll('[data-sound]').forEach(function (b) {
+      b.onclick = function (e) { e.stopPropagation(); self._toggleSpeak(); };
+    });
+    box.querySelectorAll('[data-sweep-ch]').forEach(function (b) {
+      b.onclick = function (e) {
+        e.stopPropagation();
+        self._sweepLevel(parseInt(b.dataset.sweepCh, 10), parseInt(b.dataset.sweepLv, 10));
       };
     });
     var adBtn = box.querySelector('#ts-sweep-ad');

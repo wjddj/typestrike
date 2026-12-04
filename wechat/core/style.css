@@ -610,7 +610,10 @@ html, body {
 .ts-stage-strip::-webkit-scrollbar { height: 4px; }
 .ts-stage-strip::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.35); border-radius: 4px; }
 
-.ts-stage-cell { position: relative; flex: 0 0 auto; scroll-snap-align: center; }
+.ts-stage-cell {
+  position: relative; flex: 0 0 auto; scroll-snap-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+}
 .ts-stage-card {
   position: relative; display: block; width: 116px; height: 156px;
   padding: 0; border-radius: 13px; overflow: hidden; cursor: pointer;
@@ -667,11 +670,38 @@ html, body {
   transition: color 0.25s, text-shadow 0.25s;
 }
 .ts-stage-link.on { color: var(--ts-cyan); text-shadow: 0 0 9px var(--ts-cyan); }
-.ts-stage-sweep {
-  position: absolute; right: 4px; top: 4px; z-index: 4;
-  padding: 1px 5px; border-radius: 6px; border: none; cursor: pointer;
-  background: rgba(251, 191, 36, 0.94); color: #3b2405;
-  font-size: 9px; font-weight: 800;
+/* v7：读音开关（每张卡右上角）与卡片下方状态/扫荡按钮 */
+.ts-stage-sound {
+  position: absolute; top: 5px; right: 5px; z-index: 5;
+  width: 22px; height: 22px; padding: 0; border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(2, 6, 18, 0.86); color: #94a3b8;
+  font-size: 12px; line-height: 1; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.ts-stage-sound.on {
+  border-color: rgba(34, 211, 238, 0.7); color: #67e8f9;
+  background: rgba(8, 47, 73, 0.92);
+  box-shadow: 0 0 8px -2px rgba(34, 211, 238, 0.8);
+}
+.ts-stage-foot {
+  display: flex; align-items: center; justify-content: center;
+  width: 116px; height: 22px; border-radius: 6px;
+  font-size: 10px; font-weight: 700; letter-spacing: .2px;
+  border: 1px solid transparent;
+}
+.ts-stage-foot.sweep {
+  cursor: pointer; color: #3b2405; border-color: #fbbf24;
+  background: linear-gradient(135deg, #fde68a, #f59e0b);
+}
+.ts-stage-foot.sweep:active { transform: scale(.96); }
+.ts-stage-foot.cur {
+  color: #67e8f9; border-color: rgba(34, 211, 238, .35);
+  background: rgba(8, 47, 73, .45);
+}
+.ts-stage-foot.lock {
+  color: #94a3b8; border-color: rgba(148, 163, 184, .18);
+  background: rgba(15, 23, 42, .6);
 }
 .ts-stage-tip { text-align: center; font-size: 11px; color: var(--ts-dim); margin: 2px 0 10px; }
 

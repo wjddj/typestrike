@@ -92,9 +92,14 @@ function testPlatform(dir, apiName, createFn) {
     const app = new TS.MiniApp(makeCanvas(), platform, {
       onTouchStart: () => {}, onTouchMove: () => {}
     });
+    // v7：读音默认关闭，右上角开关可翻转并写回存档
+    const v7 = { speakDefault: app.profile.speakEnabled };
+    app._toggleSpeak(); v7.speakAfterOn = app.profile.speakEnabled;
+    app._toggleSpeak(); v7.speakAfterOff = app.profile.speakEnabled;
     // 测打字必杀
     app.engine.start({ difficulty: TS.config.DIFFICULTY.easy,
-      charPool: TS.config.CHAR_SETS.digit, mode: 'level' });
+      charPool: TS.config.CHAR_SETS.digit, mode: 'level', speakEnabled: false });
+    v7.engineSpeak = app.engine.pronunciation.enabled;
     app.engine._spawnEnemy(); app.engine._spawnEnemy();
     // v5 交战线：把怪挪到线下才能被字符必杀
     app.engine.enemies.forEach(e => { e.text = '5'; e.y = app.engine.engageY + 80; });
@@ -118,13 +123,23 @@ function testPlatform(dir, apiName, createFn) {
     chain.lv1After = app._levelUnlocked(1, 1);
     app.profile.stars['1-4'] = 1;
     chain.ch2After = app._chapterUnlocked(2);
+
+    // v7：通关关卡有扫荡命中区；五张卡各有一个读音开关
+    app.profile.stars = { '1-0': 3 };
+    app.buttons = [];
+    app._drawLevels(ctx, app.canvas.width, app.canvas.height);
+    v7.soundBtns = app.buttons.filter(b => b.action && b.action.toString().includes('_toggleSpeak')).length;
+    v7.sweepBtns = app.buttons.filter(b => b.action && b.action.toString().includes('_sweepLevel')).length;
     app.profile.stars = {};
+    v7.ok = v7.speakDefault === false && v7.speakAfterOn === true &&
+      v7.speakAfterOff === false && v7.engineSpeak === false &&
+      v7.soundBtns === 5 && v7.sweepBtns === 1;
 
     const result = {
-      platform: dir, ok: !levelsErr,
-      stage: levelsErr ? 'drawLevels' : undefined,
-      err: levelsErr || undefined,
-      levels: chain,
+      platform: dir, ok: !levelsErr && v7.ok,
+      stage: levelsErr ? 'drawLevels' : (v7.ok ? undefined : 'v7'),
+      err: levelsErr || (v7.ok ? undefined : JSON.stringify(v7)),
+      levels: chain, v7,
       platformName: platform.name,
       score: app.engine.score,
       combo: app.engine.combo,
