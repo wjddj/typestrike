@@ -202,8 +202,9 @@
     this.phase += dt * 3;
     if (this.muzzle > 0) this.muzzle -= dt;
   };
-  Enemy.prototype.draw = function (ctx, showChar) {
-    var show = showChar !== false;   // v10：字符显隐由引擎统一控制
+  Enemy.prototype.draw = function (ctx) {
+    // v11：怪身上不再画任何数字/字母。所有读数集中在机下目标栏，
+    // 机身只靠像素外形 + 颜色 + 血条/护盾环区分，画面更像经典打飞机。
     var x = this.x;
     var y = this.y - this.knock;
     var bob = Math.sin(this.phase) * 2;
@@ -253,15 +254,12 @@
         ctx.beginPath();
         ctx.rect(cx - cell * 0.42, cy - cell * 0.42, cell * 0.84, cell * 0.84);
         ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
-        if (show) {
-          ctx.fillStyle = flash ? '#000' : (done ? '#4ade80' : '#fff');
-          ctx.font = 'bold ' + Math.round(cell * 0.5) + 'px system-ui, sans-serif';
-          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(this.chars[ci], cx, cy + 1);
-        } else if (cur && !flash) {
-          // 隐藏字符时用一个小方点标出「该打第几个」
+        // v11：当前要输入的块用黄色小方点标记顺序，不再写字符本身
+        if (cur && !flash) {
           ctx.fillStyle = '#fde047';
+          ctx.shadowColor = '#fde047'; ctx.shadowBlur = 10;
           ctx.fillRect(cx - 3, cy - 3, 6, 6);
+          ctx.shadowBlur = 0;
         }
       }
       this._drawHpBar(ctx, x, fy - 10, fw, flash);
@@ -304,13 +302,7 @@
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
-    if (show) {
-      ctx.fillStyle = flash ? '#000' : '#fff';
-      ctx.font = 'bold ' + Math.round(16 * this.scale) + 'px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(this.text, x, y + 1);
-    }
+    // v11：普通怪机身中央留空，数字只在机下目标栏显示。
     // v10：开火枪口闪光（先亮一下再出弹，给玩家反应时间）
     if (this.muzzle > 0 && !flash) {
       ctx.globalAlpha = clamp(this.muzzle / 0.18, 0, 1);
@@ -464,6 +456,7 @@
     this.powerLevel = 0;
     this.powerTimer = 0;
     this.powerups = [];
+    this.itemFlys = [];   // v11：拾取后飞向 HUD 的装备图标
     this.enemyBullets = [];
     // v9：视差卷轴的三层背景数据（远星 / 中云 / 近地形）
     this.clouds = [];
@@ -558,9 +551,11 @@
           y: ((clientY - rect.top) * dpr - self.offsetY) / self.scale
         };
       }
-      function moveTo(clientX) {
-        var p = toLogical(clientX, 0);
-        self.player.x = clamp(p.x, -14, self.W + 14);
+      // v11：鼠标/触摸整屏跟随（含少量出屏），不再只跟横向
+      function moveTo(clientX, clientY) {
+        var p = toLogical(clientX, clientY);
+        self.player.x = clamp(p.x, -40, self.W + 40);
+        self.player.y = clamp(p.y, -40, self.H + 40);
       }
       // v10：点目标栏 = 输入该字符
       function dockHit(px, py) {
@@ -574,7 +569,7 @@
       // 电脑端鼠标：移动即跟随（不用按住），点击命中字符怪即发射对应字符
       this.canvas.addEventListener('mousemove', function (e) {
         if (self.state !== 'playing') return;
-        moveTo(e.clientX);
+        moveTo(e.clientX, e.clientY);
       });
       this.canvas.addEventListener('mousedown', function (e) {
         dragging = true;
@@ -583,7 +578,7 @@
         // 先判目标栏，命中就输入，不移动飞机
         var dr = dockHit(p.x, p.y);
         if (dr) { self.typeChar(dr.key, dr.uid); return; }
-        moveTo(e.clientX);
+        moveTo(e.clientX, e.clientY);
         // 点到怪直接发字弹（序列怪发射它当前要求的字符）
         var hit = self.hitTestAt(p.x, p.y);
         if (hit) {
@@ -598,14 +593,14 @@
           var p = toLogical(t.clientX, t.clientY);
           var dr = dockHit(p.x, p.y);
           if (dr) { self.typeChar(dr.key, dr.uid); e.preventDefault(); return; }
-          moveTo(t.clientX);
+          moveTo(t.clientX, t.clientY);
           var hit = self.hitTestAt(p.x, p.y);
           if (hit) self.typeChar(hit.sequence ? hit.sequence[hit.seqIndex] : hit.text);
         }
         e.preventDefault();
       }, { passive: false });
       this.canvas.addEventListener('touchmove', function (e) {
-        if (e.touches.length) moveTo(e.touches[0].clientX);
+        if (e.touches.length) moveTo(e.touches[0].clientX, e.touches[0].clientY);
         e.preventDefault();
       }, { passive: false });
     }
@@ -702,6 +697,7 @@
     this.powerLevel = 0;
     this.powerTimer = 0;
     this.powerups = [];
+    this.itemFlys = [];
     this.enemyBullets = [];
     if (this.pixelFx) this.pixelFx.reset();
     if (this.audio.startMusic) this.audio.startMusic(this.chapterId >= 4 ? 'boss' : 'stage');
@@ -790,18 +786,16 @@
     this.elapsed += dt;
     this.bgPhase += dt;
 
-    // 玩家移动（键盘，左右 + 上下）。v10：允许机身左右各出屏 14px，像真的能飞出去
+    // v11：全屏飞行。键盘/鼠标/触摸都能跑到画面任意位置，并允许机身 40px 出屏。
     var dir = 0;
     if (this._keys['a'] || this._keys['A'] || this._keys['ArrowLeft']) dir -= 1;
     if (this._keys['d'] || this._keys['D'] || this._keys['ArrowRight']) dir += 1;
-    this.player.x = clamp(this.player.x + dir * T.playerSpeed * dt, -14, this.W + 14);
+    this.player.x = clamp(this.player.x + dir * T.playerSpeed * dt, -40, this.W + 40);
     var vdir = 0;
-    if (this._keys['ArrowUp']) vdir -= 1;
-    if (this._keys['ArrowDown']) vdir += 1;
+    if (this._keys['ArrowUp'] || this._keys['w'] || this._keys['W']) vdir -= 1;
+    if (this._keys['ArrowDown'] || this._keys['s'] || this._keys['S']) vdir += 1;
     if (vdir) {
-      var minPY = this.H * T.playerMinYRatio;
-      var maxPY = this.H - 100;   // 不压到机下目标栏
-      this.player.y = clamp(this.player.y + vdir * T.playerSpeed * 0.82 * dt, minPY, maxPY);
+      this.player.y = clamp(this.player.y + vdir * T.playerSpeed * 0.82 * dt, -40, this.H + 40);
     }
     // 飞入进度：0→1（约 0.7 秒），期间无敌
     if (this.player.enter < 1) this.player.enter = Math.min(1, this.player.enter + dt / 0.7);
@@ -1009,25 +1003,64 @@
       }
       if (eb.life <= 0 || eb.y > ebKillY || eb.x < -40 || eb.x > this.W + 40) this.enemyBullets.splice(ebi, 1);
     }
-    // 火力道具更新：靠近玩家先被磁吸，贴到身上再拾取
+    // v11：战斗效果式装备掉落 —— 先向上爆出，再重力落地反弹，落地后闪星光
     for (var pui = this.powerups.length - 1; pui >= 0; pui--) {
       var pu = this.powerups[pui];
       pu.t += dt;
+      // 兼容旧存档/测试里手塞的简版道具
+      if (pu.landed === undefined) {
+        pu.landed = false; pu.bounces = 0;
+        pu.vx = pu.vx || 0;
+        pu.landY = pu.landY || clamp(pu.y + 90, this.H * 0.42, this.H - 120);
+        pu.life = pu.life || 3.4;
+        pu.rarity = pu.rarity === undefined ? (pu.big ? 4 : 0) : pu.rarity;
+        pu.kind = pu.kind || (pu.big ? 'staff' : 'sword');
+      }
       var udx = pu.x - this.player.x, udy = pu.y - this.player.y;
       var ud2 = udx * udx + udy * udy;
-      if (ud2 < 96 * 96) {
-        // 磁吸：越近吸力越强，做出「被吸过去」的爽感
-        var pull = (1 - Math.sqrt(ud2) / 96) * 9 * dt;
-        pu.x -= udx * pull; pu.y -= udy * pull;
-      } else {
-        pu.y += pu.vy * dt;
-      }
+      // 直接撞到就入手（空中也能接），落地后给一小段磁吸range
       if (ud2 < 32 * 32) {
         this.powerups.splice(pui, 1);
         this._pickupPowerup(pu);
         continue;
       }
-      if (pu.y > ebKillY) this.powerups.splice(pui, 1);
+      if (!pu.landed) {
+        pu.vy += 1150 * dt;
+        pu.y += pu.vy * dt;
+        pu.x = clamp(pu.x + pu.vx * dt, 12, this.W - 12);
+        if (pu.y >= pu.landY && pu.vy > 0) {
+          pu.y = pu.landY;
+          if (pu.bounces === 0 && pu.vy > 260) {
+            pu.vy *= -0.32; pu.bounces++;
+          } else {
+            pu.landed = true; pu.vy = 0; pu.rot = -0.5 + rand(-0.15, 0.15);
+          }
+        }
+      } else {
+        pu.life -= dt;
+        if (pu.life <= 0) { this.powerups.splice(pui, 1); continue; }
+        var pcol = pu.big || pu.rarity >= 4 ? '#fde047' : '#fbbf24';
+        if (Math.random() < dt * (pu.rarity >= 4 ? 6 : 2.5)) {
+          this.particles.push(new Particle(pu.x + rand(-10, 10), pu.y - 8 + rand(-8, 8),
+            rand(-12, 12), rand(-34, -10), pcol, rand(1, 2.2), rand(0.35, 0.7)));
+        }
+        if (ud2 < 76 * 76) {
+          var pull = (1 - Math.sqrt(ud2) / 76) * 6 * dt;
+          pu.x -= udx * pull; pu.y -= udy * pull;
+        }
+      }
+      if (pu.y > ebKillY + 60) this.powerups.splice(pui, 1);
+    }
+    // 拾取后装备图标飞向左上角火力 HUD
+    for (var fi = this.itemFlys.length - 1; fi >= 0; fi--) {
+      var fly = this.itemFlys[fi];
+      fly.t += dt;
+      var ek = Math.min(1, fly.t * 2.2);
+      var wobbleX = fly.tx + Math.sin(fly.t * 9) * 8;
+      var wobbleY = fly.ty + Math.cos(fly.t * 7) * 5;
+      fly.x += (wobbleX - fly.x) * ek * 0.18;
+      fly.y += (wobbleY - fly.y) * ek * 0.18;
+      if (fly.t > 0.9) this.itemFlys.splice(fi, 1);
     }
 
     // 更新特效
@@ -1377,8 +1410,18 @@
     if (!byChar) {
       this.score += Math.round(20 * this.difficulty.scoreMul);
       this._float(e.x, e.y, '+' + Math.round(20 * this.difficulty.scoreMul), '#94a3b8', 14);
-      // v9：自动射击击杀普通怪按概率掉火力道具（打字秒杀不掉，防止刷道具架空核心玩法）
-      if (!mid && !big && Math.random() < T.powerDropRate) this._spawnPowerup(e.x, e.y);
+    }
+    // v11：战斗效果式掉落表 —— 普通怪按概率，精英/Boss 必掉，Boss 掉两件。
+    // 打字秒杀也会掉，才看得到「爆装备」；火力加成仍有时限，不会架空核心玩法。
+    var dropChance = (mid || big) ? 1 : T.powerDropRate;
+    if (Math.random() < dropChance) {
+      var count = big ? 2 : 1;
+      for (var di = 0; di < count; di++) {
+        this._spawnPowerup(e.x + (di ? 18 : 0), e.y, {
+          big: big || (mid && Math.random() < 0.35),
+          kind: big ? (di ? 'shield' : 'staff') : undefined
+        });
+      }
     }
   };
 
@@ -1426,25 +1469,43 @@
     return true;
   };
 
-  // v10：火力道具。掉落时给一圈冲击环 + 光柱闪光，12% 概率出「大掉落」（金色，+2 火力）。
-  Engine.prototype._spawnPowerup = function (x, y) {
-    var big = Math.random() < 0.12;
-    this.powerups.push({ x: x, y: y, vy: 64, t: 0, big: big, seed: Math.random() * 6.28 });
-    this._ring(x, y, big ? 34 : 24, big ? '#fde047' : '#fbbf24');
-    this._burst(x, y, big ? '#fde047' : '#fbbf24', big ? 16 : 9, 0.7);
+  // v11：战斗效果式掉落。爆出时带上抛速度与旋转，重力落地反弹一次，
+  // 大掉落是金色法杖（+2），普通是橙色剑/盾/血包（+1）。
+  Engine.prototype._spawnPowerup = function (x, y, opts) {
+    opts = opts || {};
+    var big = opts.big === undefined ? (Math.random() < 0.12) : !!opts.big;
+    var rarity = opts.rarity === undefined ? (big ? 4 : 0) : opts.rarity;
+    var kinds = ['sword', 'shield', 'med'];
+    var kind = opts.kind || (big ? 'staff' : kinds[Math.floor(Math.random() * kinds.length)]);
+    var landY = clamp(y + rand(60, 140), this.H * 0.42, this.H - 120);
+    this.powerups.push({
+      x: clamp(x + rand(-8, 8), 14, this.W - 14), y: y,
+      vx: rand(-90, 90), vy: rand(-300, -180),
+      landY: landY, bounces: 0, landed: false,
+      rot: rand(-1, 1), t: 0, ph: rand(0, 6.28), life: 3.4,
+      big: big, rarity: rarity, kind: kind, seed: rand(0, 6.28)
+    });
+    var col = big ? '#fde047' : '#fbbf24';
+    this._ring(x, y, big ? 34 : 24, col);
+    this._burst(x, y, col, big ? 16 : 9, 0.7);
   };
 
-  // 拾取：向内收束的冲击环 + 火花 + 像素火花，做出「装备入袋」的反馈
+  // 拾取：冲击环 + 火花 + 图标飞入 HUD，做出「装备入袋」的反馈
   Engine.prototype._pickupPowerup = function (pu) {
     var gain = pu.big ? 2 : 1;
     this.powerLevel = Math.min(T.powerMax, this.powerLevel + gain);
     this.powerTimer = T.powerDuration;
     if (this.audio.pickup) this.audio.pickup(); else this.audio.combo(2);
-    this._ring(this.player.x, this.player.y, pu.big ? 92 : 68, pu.big ? '#fde047' : '#fbbf24');
-    this._burst(this.player.x, this.player.y, pu.big ? '#fde047' : '#fbbf24', pu.big ? 22 : 14, 1.15);
+    var col = pu.big || pu.rarity >= 4 ? '#fde047' : '#fbbf24';
+    this._ring(this.player.x, this.player.y, pu.big ? 92 : 68, col);
+    this._burst(this.player.x, this.player.y, col, pu.big ? 22 : 14, 1.15);
     if (this.pixelFx) this.pixelFx.spawn('spark', this.player.x, this.player.y - 6);
+    this.itemFlys.push({
+      x: pu.x, y: pu.y, tx: 34, ty: 76, t: 0,
+      color: col, kind: pu.kind || (pu.big ? 'staff' : 'sword')
+    });
     this._float(this.player.x, this.player.y - 62,
-      (pu.big ? '火力 +2' : '火力 +1') + '  Lv' + this.powerLevel, pu.big ? '#fde047' : '#fbbf24', pu.big ? 20 : 18);
+      (pu.big ? '火力 +2' : '火力 +1') + '  Lv' + this.powerLevel, col, pu.big ? 20 : 18);
     this.flash = Math.max(this.flash, pu.big ? 0.34 : 0.18);
     this._shake(T.shakeLight);
   };
@@ -1633,7 +1694,7 @@
       ctx.restore();
     });
     this.powerups.forEach(function (pu) { self._drawPowerupItem(ctx, pu); });
-    this.enemies.forEach(function (e) { e.draw(ctx, self.showChar); });
+    this.enemies.forEach(function (e) { e.draw(ctx); });
     this.lightnings.forEach(function (l) { l.draw(ctx); });
     this.particles.forEach(function (p) { p.draw(ctx); });
     // v9：冲击波环 + Pixelfx 像素爆炸（画在粒子之上、玩家之下，不遮字）
@@ -1650,6 +1711,8 @@
     this._drawPlayer(ctx);
     this._drawBattlePets(ctx);
     this.floats.forEach(function (f) { f.draw(ctx); });
+    // v11：拾取的装备飞向左上角 HUD
+    this.itemFlys.forEach(function (fly) { self._drawItemFly(ctx, fly); });
     // v10：机下目标输入栏（1-2 行，画在最上层，不遮战机）
     this._drawDock(ctx);
 
@@ -1682,91 +1745,114 @@
     ctx.globalAlpha = 1;
   };
 
-  // v10：掉落装备光柱（暗黑式「一道光下来」），大掉落更宽更亮
+  // v11：落地阴影 + 稀有度光柱（借鉴 战斗效果.html 的 drawDrops）
   Engine.prototype._drawPowerupBeam = function (ctx, pu) {
-    var top = Math.max(0, pu.y - 340);
-    var h = pu.y - top;
-    if (h < 8) return;
+    var landY = pu.landY === undefined ? pu.y : pu.landY;
+    var dh = clamp(1 - (landY - pu.y) / 140, 0.12, 1);
+    ctx.save();
+    ctx.globalAlpha = 0.12 + 0.3 * dh;
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.ellipse(pu.x + 2, landY + 10, 6 + 9 * dh, 2 + 3.5 * dh, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    if (!(pu.big || (pu.rarity || 0) >= 4)) return;
     var col = pu.big ? '253,224,71' : '251,191,36';
-    var g = ctx.createLinearGradient(0, top, 0, pu.y);
-    g.addColorStop(0, 'rgba(' + col + ',0)');
-    g.addColorStop(0.55, 'rgba(' + col + ',0.05)');
-    g.addColorStop(1, 'rgba(' + col + ',0.3)');
+    var top = Math.max(0, pu.y - 76);
+    var h = Math.max(12, pu.y - top + 12);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    var w = (pu.big ? 26 : 18) * (0.88 + Math.sin(pu.t * 7 + pu.seed) * 0.12);
-    // 外层柔光
-    ctx.globalAlpha = 0.1;
-    ctx.fillStyle = 'rgba(' + col + ',1)';
-    ctx.fillRect(pu.x - w, top, w * 2, h);
-    ctx.globalAlpha = 1;
+    var g = ctx.createLinearGradient(0, pu.y + 10, 0, top);
+    g.addColorStop(0, 'rgba(' + col + ',0.24)');
+    g.addColorStop(1, 'rgba(' + col + ',0)');
     ctx.fillStyle = g;
-    ctx.fillRect(pu.x - w / 2, top, w, h);
-    // 内芯白线 + 向下流动的能量条纹
-    ctx.globalAlpha = 0.45;
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.fillRect(pu.x - 1.5, top, 3, h);
-    for (var gi = 0; gi < 3; gi++) {
-      var gy = pu.y - ((pu.t * 120 + gi * (h / 3)) % h);
-      ctx.globalAlpha = 0.5 - gi * 0.12;
-      ctx.fillRect(pu.x - 1, gy, 2, 14);
-    }
-    // 底部落点光斑
-    var spot = ctx.createRadialGradient(pu.x, pu.y, 2, pu.x, pu.y, pu.big ? 44 : 32);
-    spot.addColorStop(0, 'rgba(253,224,71,0.3)');
-    spot.addColorStop(1, 'rgba(251,191,36,0)');
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = spot;
-    ctx.beginPath(); ctx.arc(pu.x, pu.y, pu.big ? 44 : 32, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(pu.x - 3, top, 6, h);
     ctx.restore();
   };
 
-  // v10：掉落物本体（旋转虚线环 + 菱形宝石 + 环绕火花）
+  // v11：掉落物本体 —— 稀有度光晕 + 橙色菱形框 + 剑/盾/杖/血包外形
   Engine.prototype._drawPowerupItem = function (ctx, pu) {
-    var bob = Math.sin(pu.t * 3 + pu.seed) * 3;
-    var main = pu.big ? '#fde047' : '#fbbf24';
+    var bob = pu.landed ? Math.sin(pu.t * 2.6 + pu.ph) * 2.2 : 0;
+    var rare = pu.big || (pu.rarity || 0) >= 4;
+    var main = rare ? '#fde047' : '#fb923c';
+    var glow = rare ? '#fde047' : '#fbbf24';
+    var pulse = 0.72 + Math.sin(pu.t * 6 + pu.seed) * 0.28;
     ctx.save();
     ctx.translate(pu.x, pu.y + bob);
-    var pulse = 0.72 + Math.sin(pu.t * 6 + pu.seed) * 0.28;
     // 外光晕
-    var halo = ctx.createRadialGradient(0, 0, 2, 0, 0, pu.big ? 30 : 24);
-    halo.addColorStop(0, 'rgba(253,224,71,' + (0.5 * pulse).toFixed(3) + ')');
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    var halo = ctx.createRadialGradient(0, 0, 1, 0, 0, rare ? 30 : 24);
+    halo.addColorStop(0, 'rgba(' + (rare ? '253,224,71' : '251,146,60') + ',' + (0.5 * pulse).toFixed(3) + ')');
     halo.addColorStop(1, 'rgba(251,191,36,0)');
     ctx.fillStyle = halo;
-    ctx.beginPath(); ctx.arc(0, 0, pu.big ? 30 : 24, 0, Math.PI * 2); ctx.fill();
-    // 旋转虚线环
-    ctx.save();
-    ctx.rotate(pu.t * 1.6);
-    ctx.strokeStyle = 'rgba(253,224,71,' + (0.5 + pulse * 0.35).toFixed(3) + ')';
-    ctx.lineWidth = 1.3;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(0, 0, rare ? 30 : 24, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
-    // 菱形宝石
+    // 落地躺平 / 空中旋转
+    ctx.rotate(pu.landed ? (pu.rot || -0.5) : (pu.rot || 0) * 0.5);
+    // 菱形外框，对应参考图里那圈橙色描边
     ctx.beginPath();
-    ctx.moveTo(0, -11); ctx.lineTo(9, 0); ctx.lineTo(0, 11); ctx.lineTo(-9, 0); ctx.closePath();
-    var gg = ctx.createLinearGradient(0, -11, 0, 11);
-    gg.addColorStop(0, '#fff7cc');
-    gg.addColorStop(0.45, main);
-    gg.addColorStop(1, pu.big ? '#f59e0b' : '#b45309');
-    ctx.fillStyle = gg;
-    ctx.shadowColor = main; ctx.shadowBlur = 16;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.2; ctx.stroke();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#3b1d02';
-    ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('P', 0, 1);
+    ctx.moveTo(0, -13); ctx.lineTo(13, 0); ctx.lineTo(0, 13); ctx.lineTo(-13, 0); ctx.closePath();
+    ctx.fillStyle = 'rgba(10,8,3,0.72)';
+    ctx.strokeStyle = glow; ctx.lineWidth = rare ? 1.8 : 1.4;
+    ctx.shadowColor = glow; ctx.shadowBlur = 14;
+    ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+    // 装备外形
+    var kind = pu.kind || (rare ? 'staff' : 'sword');
+    if (kind === 'sword') {
+      ctx.fillStyle = main; ctx.fillRect(-1.5, -10, 3, 14);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillRect(-5, -2, 10, 2.5);
+      ctx.fillStyle = '#8a5c2c'; ctx.fillRect(-2, 4, 4, 6);
+    } else if (kind === 'shield') {
+      ctx.fillStyle = main;
+      ctx.beginPath(); ctx.moveTo(-7, -8); ctx.lineTo(7, -8); ctx.lineTo(7, 1);
+      ctx.quadraticCurveTo(7, 8, 0, 11); ctx.quadraticCurveTo(-7, 8, -7, 1); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(0, 7); ctx.moveTo(-4, -1); ctx.lineTo(4, -1); ctx.stroke();
+    } else if (kind === 'staff') {
+      ctx.strokeStyle = '#a3713f'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(-4, 9); ctx.lineTo(3, -5); ctx.stroke();
+      var orb = ctx.createRadialGradient(4, -9, 0, 4, -9, 7);
+      orb.addColorStop(0, '#fff'); orb.addColorStop(0.4, glow); orb.addColorStop(1, 'rgba(253,224,71,0)');
+      ctx.fillStyle = orb;
+      ctx.beginPath(); ctx.arc(4, -9, 7, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = '#f4f6fb';
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(-8, -6, 16, 12, 3); else ctx.rect(-8, -6, 16, 12);
+      ctx.fill();
+      ctx.fillStyle = '#ff4d5e';
+      ctx.fillRect(-1.6, -4.5, 3.2, 9); ctx.fillRect(-4.5, -1.6, 9, 3.2);
+      ctx.strokeStyle = glow; ctx.lineWidth = 1.2; ctx.stroke();
+    }
     // 环绕火花
     for (var i = 0; i < 3; i++) {
       var a = pu.t * 2.6 + i * Math.PI * 2 / 3;
-      var rr = 17 + Math.sin(pu.t * 5 + i) * 2;
+      var rr = 16 + Math.sin(pu.t * 5 + i) * 2;
       ctx.globalAlpha = 0.5 + Math.sin(pu.t * 7 + i) * 0.3;
       ctx.fillStyle = '#fff7cc';
       ctx.beginPath(); ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr * 0.7, 1.6, 0, Math.PI * 2); ctx.fill();
     }
+    ctx.restore();
+  };
+
+  // v11：拾取后的装备图标飞向左上角火力 HUD
+  Engine.prototype._drawItemFly = function (ctx, fly) {
+    var a = clamp(1 - fly.t / 0.9, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.translate(fly.x, fly.y);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    var g = ctx.createRadialGradient(0, 0, 0, 0, 0, 13);
+    g.addColorStop(0, fly.color); g.addColorStop(1, 'rgba(251,191,36,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(fly.kind === 'shield' ? '盾' : fly.kind === 'staff' ? '杖' : fly.kind === 'med' ? '血' : '剑', 0, 1);
     ctx.restore();
   };
 
@@ -1775,7 +1861,8 @@
   Engine.prototype._drawDock = function (ctx) {
     var list = this.targets || [];
     this._dockRects = [];
-    if (!list.length || this.state !== 'playing') return;
+    // v11：怪身上不再有数字，显隐开关现在收口为「机下目标栏」显隐
+    if (!this.showChar || !list.length || this.state !== 'playing') return;
     var W = this.W, H = this.H;
     var chipH = 27, gap = 6, rowGap = 4;
     var font = 'bold 15px "SF Mono", Consolas, "Courier New", monospace';

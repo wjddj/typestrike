@@ -740,7 +740,7 @@
     ctx.fillStyle = e.showChar ? '#cbd5e1' : '#fde047';
     ctx.font = 'bold 12px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(e.showChar ? '字 显' : '字 隐', vx + vw / 2, vy + vh / 2);
+    ctx.fillText(e.showChar ? '栏 显' : '栏 隐', vx + vw / 2, vy + vh / 2);
     this.buttons.push({
       label: '', x: vx, y: vy, w: vw, h: vh, style: 'normal', silent: true,
       action: function () { self.engine.setCharVisible(!self.engine.showChar); }

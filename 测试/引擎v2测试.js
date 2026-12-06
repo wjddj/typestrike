@@ -541,6 +541,53 @@ try {
   vbig._update(0.016);
   eq('大掉落 +2 火力', vbig.powerLevel, 2);
 
+  console.log('== v11 怪身无字 / 全屏飞行 / 爆装备 ==');
+  const v11 = newEngine();
+  v11.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: ['5', '6'] });
+  v11.enemies = []; v11._spawnEnemy();
+  const em = v11.enemies[0];
+  em.kind = 'sequence'; em.sequence = ['5', '6']; em.chars = ['5', '6']; em.seqIndex = 0;
+  let drawnTexts = [];
+  const origFillText = v11.ctx.fillText;
+  v11.ctx.fillText = function (t) { drawnTexts.push(String(t)); };
+  em.draw(v11.ctx);
+  v11.ctx.fillText = origFillText;
+  ok('怪身上不画数字或字母', drawnTexts.length === 0);
+  v11.showChar = false;
+  v11._drawDock(v11.ctx);
+  eq('隐藏目标栏时不生成点击区', v11._dockRects.length, 0);
+
+  const vfly2 = newEngine();
+  vfly2.start({ difficulty: TS.config.DIFFICULTY.easy });
+  vfly2.enemies = []; vfly2.spawnTimer = 999;
+  vfly2._keys['ArrowUp'] = true;
+  for (let i = 0; i < 200; i++) vfly2._update(0.05);
+  ok('飞机可以飞出屏幕上边界', vfly2.player.y < 0);
+  vfly2._keys['ArrowUp'] = false; vfly2._keys['d'] = true;
+  for (let i = 0; i < 220; i++) vfly2._update(0.05);
+  ok('飞机可以飞出屏幕右边界', vfly2.player.x > vfly2.W);
+
+  const vd = newEngine();
+  vd.start({ difficulty: TS.config.DIFFICULTY.easy });
+  vd.enemies = []; vd.spawnTimer = 999;
+  vd.player.x = -999; vd.player.y = -999;
+  vd.powerups = [];
+  vd._spawnPowerup(240, 300, { big: false });
+  ok('掉落先向上爆出', vd.powerups[0].vy < 0);
+  for (let i = 0; i < 80; i++) vd._update(0.016);
+  ok('掉落物最终落地', vd.powerups.length === 1 && vd.powerups[0].landed);
+  const vb2 = newEngine();
+  vb2.start({ difficulty: TS.config.DIFFICULTY.easy });
+  vb2.powerups = [];
+  vb2._killEnemy({ kind: 'boss', x: 200, y: 200, color: '#f00', dead: false }, true);
+  eq('Boss 必掉两件装备', vb2.powerups.length, 2);
+  const vf2 = newEngine();
+  vf2.start({ difficulty: TS.config.DIFFICULTY.easy });
+  vf2.itemFlys = [];
+  vf2._spawnPowerup(vf2.player.x, vf2.player.y);
+  vf2._update(0.016);
+  ok('拾取后装备图标飞向 HUD', vf2.itemFlys.length === 1);
+
 } catch (err) {
   fail++;
   console.log('EXCEPTION: ' + err.message + '\n' + err.stack);

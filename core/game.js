@@ -281,7 +281,7 @@
       firemode: function (d) { self._onFireMode(d); },
       sequence: function (d) { self._onSequence(d); },
       perfect: function (d) { self._toast('完美击杀！'); },
-      boss: function (d) { self._toast('BOSS 来袭！按顺序击中字符'); },
+      boss: function (d) { self._toast('BOSS 来袭！按顺序输入机下目标'); },
       result: function (d) { self._onResult(d); }
     };
     // v9：炸弹按钮（空格键在引擎里绑定）
@@ -293,7 +293,7 @@
     this._updateCharBtn();
   };
 
-  // v10：敌机字符显示 / 隐藏。隐藏后靠机下目标栏读数输入，画面更干净。
+  // v11：怪身上不再有数字，显隐开关控制「机下目标栏」，想纯看机身躲弹就关掉。
   GameApp.prototype.toggleCharVisible = function () {
     this._showChar = !this._showChar;
     this.engine.setCharVisible(this._showChar);
@@ -301,13 +301,13 @@
     try {
       if (global.localStorage) global.localStorage.setItem('ts_show_char', this._showChar ? '1' : '0');
     } catch (e) { /* 隐私模式下忽略 */ }
-    this._toast(this._showChar ? '敌机字符已显示' : '敌机字符已隐藏 · 看机下目标栏输入');
+    this._toast(this._showChar ? '机下目标栏已显示' : '机下目标栏已隐藏 · 靠记忆输入');
   };
 
   GameApp.prototype._updateCharBtn = function () {
     var btn = this.root.querySelector('#ts-char-btn');
     if (!btn) return;
-    btn.textContent = this._showChar ? '字 显' : '字 隐';
+    btn.textContent = this._showChar ? '栏 显' : '栏 隐';
     btn.classList.toggle('hidden-mode', !this._showChar);
   };
 
