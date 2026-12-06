@@ -220,19 +220,28 @@
       var rows = Math.ceil(this.chars.length / cols);
       var startX = x - (cols * cell) / 2 + cell / 2;
       var startY = y - (rows * cell) / 2 + cell / 2;
-      // 连续输入内容：整体外框把序列字符框在一起（用户要求）
+      // v12：连续数字怪 / Boss 先画像素机身，格位退成机身上的装甲板
       var half = cell * 0.42;
-      var fx = startX - half - 8, fy = startY - half - 8;
+      var fy = startY - half - 8;
       var fw = cols * cell + 16 - cell * 0.16;
-      var fh = rows * cell + 16 - cell * 0.16;
-      ctx.strokeStyle = flash ? '#fff' : (this.kind === 'boss' ? '#ff5a5a' : '#fde047');
-      ctx.lineWidth = 2;
-      ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 12;
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(fx, fy, fw, fh, 8);
-      else ctx.rect(fx, fy, fw, fh);
-      ctx.stroke(); ctx.shadowBlur = 0;
-      // Boss 外层光环
+      if (TS.PixelArt && !flash) {
+        var isBoss = this.kind === 'boss';
+        var spriteScale = (cols * cell) / (isBoss ? 20 : 16);
+        TS.PixelArt.draw(ctx, isBoss ? 'foeBoss' : 'foeSeq', x, y, spriteScale, {
+          palette: isBoss
+            ? { A: '#ef4444', a: '#7f1d1d', B: '#fca5a5' }
+            : { A: '#fbbf24', a: '#92400e', B: '#fde68a' },
+          alpha: 0.98
+        });
+      } else {
+        ctx.strokeStyle = flash ? '#fff' : (this.kind === 'boss' ? '#ff5a5a' : '#fde047');
+        ctx.lineWidth = 2;
+        ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.rect(startX - half - 8, fy, fw, rows * cell + 16 - cell * 0.16);
+        ctx.stroke(); ctx.shadowBlur = 0;
+      }
+      // Boss 外层光环保留，像素机身外面再多一层压迫感
       if (this.kind === 'boss') {
         ctx.strokeStyle = flash ? '#fff' : 'rgba(255,90,90,0.55)';
         ctx.lineWidth = 3;
@@ -247,7 +256,7 @@
         // 序列进度：已打过的块变暗，当前要求块高亮
         var done = this.sequence && row * cols + col < this.seqIndex;
         var cur = this.sequence && row * cols + col === this.seqIndex;
-        ctx.fillStyle = flash ? '#fff' : (done ? 'rgba(74,222,128,0.18)' : 'rgba(10,15,35,0.9)');
+        ctx.fillStyle = flash ? '#fff' : (done ? 'rgba(74,222,128,0.22)' : 'rgba(10,15,35,0.52)');
         ctx.strokeStyle = flash ? '#fff' : (cur ? '#fde047' : this.color);
         ctx.lineWidth = cur ? 2.5 : 1.5;
         if (cur) { ctx.shadowColor = '#fde047'; ctx.shadowBlur = 12; }
@@ -1495,7 +1504,10 @@
     var gain = pu.big ? 2 : 1;
     this.powerLevel = Math.min(T.powerMax, this.powerLevel + gain);
     this.powerTimer = T.powerDuration;
-    if (this.audio.pickup) this.audio.pickup(); else this.audio.combo(2);
+    // v12：独立的「装备到手」音效，大掉落用更高更长的版本
+    if (this.audio.pickup) this.audio.pickup(pu.big || (pu.rarity || 0) >= 4);
+    else if (this.audio.coin) this.audio.coin();
+    else this.audio.combo(2);
     var col = pu.big || pu.rarity >= 4 ? '#fde047' : '#fbbf24';
     this._ring(this.player.x, this.player.y, pu.big ? 92 : 68, col);
     this._burst(this.player.x, this.player.y, col, pu.big ? 22 : 14, 1.15);
@@ -1788,15 +1800,15 @@
     ctx.fillStyle = halo;
     ctx.beginPath(); ctx.arc(0, 0, rare ? 30 : 24, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
-    // 落地躺平 / 空中旋转
-    ctx.rotate(pu.landed ? (pu.rot || -0.5) : (pu.rot || 0) * 0.5);
-    // 菱形外框，对应参考图里那圈橙色描边
-    ctx.beginPath();
-    ctx.moveTo(0, -13); ctx.lineTo(13, 0); ctx.lineTo(0, 13); ctx.lineTo(-13, 0); ctx.closePath();
-    ctx.fillStyle = 'rgba(10,8,3,0.72)';
-    ctx.strokeStyle = glow; ctx.lineWidth = rare ? 1.8 : 1.4;
-    ctx.shadowColor = glow; ctx.shadowBlur = 14;
-    ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+    // v12：去掉最外层菱形/方形框，只留一团柔和暗底把装备从背景里托出来
+    var pad = ctx.createRadialGradient(0, 0, 1, 0, 0, 15);
+    pad.addColorStop(0, 'rgba(8,6,18,0.66)');
+    pad.addColorStop(1, 'rgba(8,6,18,0)');
+    ctx.fillStyle = pad;
+    ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.fill();
+    // 落地躺平 / 空中旋转；本体放大一圈，去掉框后依然看得清
+    ctx.rotate(pu.landed ? (pu.rot || -0.5) * 0.55 : (pu.rot || 0) * 0.5);
+    ctx.scale(1.22, 1.22);
     // 装备外形
     var kind = pu.kind || (rare ? 'staff' : 'sword');
     if (kind === 'sword') {
@@ -2064,22 +2076,27 @@
       ctx.save();
       ctx.translate(px, py);
       if (self.player.invincible > 0 && Math.floor(self.time * 12) % 2 === 0) ctx.globalAlpha = 0.45;
-      // 能量光环
-      var pulse = 0.75 + Math.sin(self.time * 5 + i) * 0.18;
+      // v12：能量光环退到身后，宠物本体换成 16x16 像素山海经灵兽
+      var pulse = 0.7 + Math.sin(self.time * 5 + i) * 0.16;
       ctx.globalAlpha *= pulse;
-      ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.shadowColor = c; ctx.shadowBlur = 12;
-      ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = c; ctx.lineWidth = 1.2; ctx.shadowColor = c; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(0, 2, 17, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+      if (TS.PixelArt && TS.PixelArt.drawPet) {
+        TS.PixelArt.drawPet(ctx, q, 0, 2, 1.55, self.time + i);
+      } else {
+        // 老浏览器兜底：仍用原来的圆形轮廓
+        ctx.fillStyle = c;
+        ctx.beginPath(); ctx.arc(0, 3, 10, 0, Math.PI * 2); ctx.fill();
+      }
+      // 像素光点：贴身两颗，跟随呼吸闪烁
+      ctx.fillStyle = '#fff7cc';
+      for (var pi = 0; pi < 2; pi++) {
+        var pa = self.time * 2.2 + pi * 2.4 + i;
+        ctx.globalAlpha = 0.35 + Math.sin(pa * 2) * 0.25;
+        ctx.fillRect(Math.cos(pa) * 17 - 1, 2 + Math.sin(pa) * 15 - 1, 2, 2);
+      }
       ctx.globalAlpha = 1;
-      // 耳朵 / 身体（与小游戏端宠物图标同一套造型）
-      ctx.fillStyle = c;
-      ctx.beginPath(); ctx.moveTo(-8, -3); ctx.lineTo(-11, -14); ctx.lineTo(-2, -9); ctx.closePath(); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(8, -3); ctx.lineTo(11, -14); ctx.lineTo(2, -9); ctx.closePath(); ctx.fill();
-      ctx.beginPath(); ctx.arc(0, 3, 11, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(10,15,35,0.9)'; ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
-      // 眼睛
-      ctx.fillStyle = c;
-      ctx.beginPath(); ctx.arc(-4, 2, 1.8, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(4, 2, 1.8, 0, Math.PI * 2); ctx.fill();
       // 与玩家的连携线
       ctx.globalAlpha = 0.22 + Math.sin(self.time * 4 + i) * 0.08;
       ctx.strokeStyle = c; ctx.lineWidth = 1;

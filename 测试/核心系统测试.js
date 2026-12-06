@@ -38,7 +38,7 @@ function ok(name, cond) {
 }
 
 try {
-  ['config.js', 'assets.js', 'data.js', 'economy.js', 'pet.js', 'growth.js', 'pronunciation.js'].forEach(load);
+  ['config.js', 'assets.js', 'data.js', 'economy.js', 'pet.js', 'growth.js', 'pronunciation.js', 'pixel-art.js'].forEach(load);
   const TS = sandbox.TypeStrike;
   const D = TS.data;
   const Eco = TS.Economy, Pet = TS.Pet, G = TS.Growth;
@@ -259,6 +259,12 @@ try {
   langs = []; pro2.lastSpoken = '';
   pro2.speakBilingual('cat');
   eq('英文单词双语顺序', langs.join(','), 'zh-CN,en-US');
+
+  console.log('== v12 像素宠物图标 ==');
+  const svg = TS.Assets.petSvg(2);
+  ok('宠物页图标改为像素风', svg.indexOf('ts-pixel-pet') >= 0);
+  ok('像素图标由 rect 拼成', (svg.match(/<rect/g) || []).length > 40);
+  eq('六品质图标都能生成', [0, 1, 2, 3, 4, 5].every(q => TS.Assets.petSvg(q).indexOf('ts-pixel-pet') >= 0), true);
 
 } catch (e) {
   fail++;

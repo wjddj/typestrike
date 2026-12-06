@@ -840,20 +840,13 @@
     ctx.globalAlpha = 0.3; ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(x, y, s * 0.55, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
-    // 耳
-    ctx.fillStyle = c;
-    ctx.beginPath(); ctx.moveTo(x - s * 0.19, y - s * 0.10); ctx.lineTo(x - s * 0.26, y - s * 0.33);
-    ctx.lineTo(x - s * 0.06, y - s * 0.22); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(x + s * 0.19, y - s * 0.10); ctx.lineTo(x + s * 0.26, y - s * 0.33);
-    ctx.lineTo(x + s * 0.06, y - s * 0.22); ctx.closePath(); ctx.fill();
-    // 身体
-    ctx.beginPath(); ctx.arc(x, y + s * 0.06, s * 0.27, 0, Math.PI * 2);
-    ctx.fillStyle = c; ctx.globalAlpha = 0.85; ctx.fill();
-    ctx.globalAlpha = 1; ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.stroke();
-    // 眼睛
-    ctx.fillStyle = '#0a0e27';
-    ctx.beginPath(); ctx.arc(x - s * 0.09, y + s * 0.02, s * 0.042, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(x + s * 0.09, y + s * 0.02, s * 0.042, 0, Math.PI * 2); ctx.fill();
+    // v12：与战斗场景同一套 16x16 像素灵兽，不再用矢量圆脸
+    if (TS.PixelArt && TS.PixelArt.drawPet) {
+      TS.PixelArt.drawPet(ctx, q, x, y, s / 16 * 0.92, Date.now() / 1000);
+    } else {
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.arc(x, y + s * 0.06, s * 0.27, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.restore();
   };
 

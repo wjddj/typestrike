@@ -12,10 +12,11 @@ function makeCtx() {
   const noop = () => {};
   const c = {
     createLinearGradient: () => ({ addColorStop: noop }),
+    createRadialGradient: () => ({ addColorStop: noop }),
     beginPath: noop, arc: noop, rect: noop, moveTo: noop, lineTo: noop,
     closePath: noop, fill: noop, stroke: noop, fillRect: noop, strokeRect: noop,
     fillText: noop, save: noop, restore: noop, translate: noop, setTransform: noop,
-    clip: noop, setLineDash: noop, clearRect: noop, scale: noop,
+    clip: noop, setLineDash: noop, clearRect: noop, scale: noop, rotate: noop,
     measureText: () => ({ width: 20 })
   };
   ['fillStyle','strokeStyle','font','lineWidth','textAlign','textBaseline',
@@ -587,6 +588,51 @@ try {
   vf2._spawnPowerup(vf2.player.x, vf2.player.y);
   vf2._update(0.016);
   ok('拾取后装备图标飞向 HUD', vf2.itemFlys.length === 1);
+
+  console.log('== v12 像素怪 / 像素宠 / 装备到手音效 ==');
+  const PA = TS.PixelArt;
+  ok('序列怪与 Boss 有像素机身图案', PA.FOE_SEQ.length >= 12 && PA.FOE_BOSS.length >= 12);
+  ok('六品质宠物像素图案齐全', PA.PET_ROWS.length === 6 &&
+    PA.PET_ROWS.every(rows => rows.length === 16 && rows.every(r => r.length === 16)));
+  const v12 = newEngine();
+  v12.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: ['1', '2'] });
+  v12.enemies = []; v12._spawnEnemy();
+  const v12boss = v12.enemies[0];
+  v12boss.kind = 'boss'; v12boss.sequence = ['1', '2', '1', '2']; v12boss.chars = v12boss.sequence.slice();
+  let rects = 0;
+  const origFillRect = v12.ctx.fillRect;
+  v12.ctx.fillRect = function () { rects++; };
+  v12boss.draw(v12.ctx);
+  v12.ctx.fillRect = origFillRect;
+  ok('Boss 像素机身由像素格绘制', rects > 40);
+
+  const v12pick = newEngine();
+  v12pick.start({ difficulty: TS.config.DIFFICULTY.easy });
+  let pickupCalls = 0;
+  v12pick.audio.pickup = function (big) { pickupCalls++; if (big) pickupCalls += 10; };
+  v12pick.powerups = [{ x: v12pick.player.x, y: v12pick.player.y, vy: 64, t: 0, big: true, seed: 1 }];
+  v12pick._update(0.016);
+  eq('拾取装备播放专属音效', pickupCalls, 11);
+  ok('AudioEngine 提供 pickup 方法', typeof TS.AudioEngine.prototype.pickup === 'function');
+
+  const vd2 = newEngine();
+  vd2.start({ difficulty: TS.config.DIFFICULTY.easy });
+  let lines = 0;
+  const origLineTo = vd2.ctx.lineTo;
+  vd2.ctx.lineTo = function () { lines++; };
+  vd2._drawPowerupItem(vd2.ctx, { x: 100, y: 100, t: 0.5, seed: 0, kind: 'sword', big: false, landed: true, rot: 0 });
+  vd2.ctx.lineTo = origLineTo;
+  eq('掉落装备没有外层方框', lines, 0);
+
+  const vpet = newEngine();
+  vpet.start({ difficulty: TS.config.DIFFICULTY.easy });
+  let petDraws = 0;
+  const origPetDraw = PA.drawPet;
+  PA.drawPet = function () { petDraws++; };
+  vpet.battlePets = [{ q: 2 }, { q: 5 }];
+  vpet._drawBattlePets(vpet.ctx);
+  PA.drawPet = origPetDraw;
+  eq('出战宠物走像素绘制', petDraws, 2);
 
 } catch (err) {
   fail++;
