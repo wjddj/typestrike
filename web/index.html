@@ -149,11 +149,21 @@
   <div id="ts-result">
     <div class="ts-result-card">
       <div class="ts-result-title">任务完成！</div>
+      <div class="ts-result-sub" id="ts-result-sub">第1章 · 第1关</div>
       <div class="ts-result-stars">★★★</div>
       <div class="ts-result-score">0</div>
-      <div class="ts-result-detail">最高连击 0 · 击杀 0</div>
+      <div class="ts-result-detail">关卡收获总结</div>
+      <div class="ts-result-harvest" id="ts-result-harvest">
+        <div class="ts-harvest-row"><span>击杀</span><b data-h="kills">0</b></div>
+        <div class="ts-harvest-row"><span>连击</span><b data-h="combo">0</b></div>
+        <div class="ts-harvest-row"><span>用时</span><b data-h="time">0s</b></div>
+        <div class="ts-harvest-row"><span>金币</span><b data-h="coins">0</b></div>
+        <div class="ts-harvest-row"><span>经验</span><b data-h="exp">0</b></div>
+        <div class="ts-harvest-row"><span>评级</span><b data-h="rank">-</b></div>
+      </div>
       <div class="ts-result-actions">
-        <button class="ts-btn primary" id="ts-retry">再来一局</button>
+        <button class="ts-btn primary" id="ts-next-level" style="display:none">进入下一关 →</button>
+        <button class="ts-btn" id="ts-retry">再来一局</button>
         <button class="ts-btn gold" id="ts-double">看广告 · 分数翻倍 ×2</button>
         <button class="ts-btn" id="ts-revive">看广告 · 复活继续</button>
         <button class="ts-btn" id="ts-refund">看广告 · 返还体力</button>

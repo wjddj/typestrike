@@ -84,6 +84,7 @@
     this.storage.saveProfile(p);
     this.screen = 'result';
     this.lastResult = d;
+    this._resultT0 = Date.now();
   };
 
   MiniApp.prototype._bindTouch = function () {
@@ -508,14 +509,32 @@
     return out.slice(0, 2);
   };
 
-  MiniApp.prototype._start = function (chapterId, diff) {
+  // v15：小游戏端同样按已装备武器决定追踪/加速能力
+  MiniApp.prototype._gearEffect = function () {
+    var p = this.profile, fx = null, self = this;
+    (p.equipped || []).forEach(function (id) {
+      (p.equipment || []).forEach(function (eq) {
+        if (eq.id !== id || !eq.skill) return;
+        var sk = TS.data.EQUIPMENT.weaponSkills.filter(function (w) { return w.id === eq.skill; })[0];
+        if (sk) fx = { effect: sk.effect, color: sk.color, name: sk.name };
+      });
+    });
+    return fx;
+  };
+
+  MiniApp.prototype._start = function (chapterId, diff, levelIndex) {
     if (!this._payStamina('level')) return;
     this.lastDiff = diff;
-    this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(chapterId, this.selLevel || 0),
+    // v15：允许「下一关」直接带关卡号进入，同时同步选择状态给 HUD/扫荡
+    var idx = levelIndex === undefined ? (this.selLevel || 0) : levelIndex;
+    this.selChapter = chapterId;
+    this.selLevel = idx;
+    this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(chapterId, idx),
       mode: 'level', fireMode: this.fireMode, chapterId: chapterId,
-      levelIndex: this.selLevel || 0,
-      enemyQuota: CFG.levelEnemyQuota(chapterId, this.selLevel || 0, diff),
+      levelIndex: idx,
+      enemyQuota: CFG.levelEnemyQuota(chapterId, idx, diff),
       charStats: this.profile.playerStats ? this.profile.playerStats.final : null,
+      weaponEffect: this._gearEffect(),
       speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
 
@@ -539,6 +558,8 @@
     this.lastDiff = diff;
     this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(7, 4),
       mode: 'daily', seed: CFG.dailySeed(), fireMode: this.fireMode,
+      charStats: this.profile.playerStats ? this.profile.playerStats.final : null,
+      weaponEffect: this._gearEffect(),
       speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
 
@@ -547,6 +568,8 @@
     this.engine.start({ difficulty: CFG.DIFFICULTY.hard,
       charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english),
       mode: 'endless', fireMode: this.fireMode,
+      charStats: this.profile.playerStats ? this.profile.playerStats.final : null,
+      weaponEffect: this._gearEffect(),
       speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
 
@@ -706,7 +729,8 @@
     var m = e.metrics || {};
     ctx.fillStyle = '#67e8f9'; ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('掉落' + (m.fallSpeed || 0) + ' 射速' + (m.fireRate || 0).toFixed(1) +
-      ' 血' + (m.hp || 0) + ' 防' + (m.def || 0) + ' TTK' + (m.ttk || 0).toFixed(1) + 's', 16, 82);
+      ' 弹' + (m.homing ? '追踪' : '直线') + ' 血' + (m.hp || 0) + ' 防' + (m.def || 0) +
+      ' TTK' + (m.ttk || 0).toFixed(1) + 's', 16, 82);
     // 发射模式
     ctx.fillStyle = this.fireMode === 'input' ? '#fbbf24' : '#e879f9';
     ctx.font = '12px system-ui, sans-serif';
@@ -766,40 +790,77 @@
   MiniApp.prototype._drawResult = function (ctx, W, H) {
     var self = this;
     var d = this.lastResult;
+    // v15：数字滚动入场（800ms），和 Web 端同一套节奏
+    var raw = (Date.now() - (this._resultT0 || Date.now())) / 800;
+    var p = Math.max(0, Math.min(1, raw));
+    var e = 1 - Math.pow(1 - p, 3);
+    var num = function (v) { return Math.round((v || 0) * e); };
     ctx.fillStyle = 'rgba(5,8,25,0.85)'; ctx.fillRect(0, 0, W, H);
     ctx.textAlign = 'center';
     ctx.fillStyle = d.win ? '#4ade80' : '#f87171'; ctx.font = 'bold 28px system-ui, sans-serif';
-    ctx.fillText(d.win ? '任务完成！' : '任务失败', W / 2, H * 0.25);
-    ctx.fillStyle = '#22d3ee'; ctx.font = 'bold 54px system-ui, sans-serif';
-    ctx.fillText(String(d.score), W / 2, H * 0.25 + 70);
-    ctx.fillStyle = '#94a3b8'; ctx.font = '13px system-ui, sans-serif';
-    ctx.fillText('最高连击 ' + d.maxCombo + ' · 击杀 ' + d.kills, W / 2, H * 0.25 + 100);
-    var bw = Math.min(W - 60, 320), bx = (W - bw) / 2, y = H * 0.55;
-    this._button('再来一局', bx, y, bw, 50, function () {
+    ctx.fillText(d.win ? '任务完成！' : '任务失败', W / 2, H * 0.16);
+    var stars = d.win ? (d.missed === 0 ? 3 : (d.missed <= 1 ? 2 : 1)) : 0;
+    ctx.fillStyle = '#fbbf24'; ctx.font = '20px system-ui, sans-serif';
+    ctx.fillText('★'.repeat(stars) + '☆'.repeat(3 - stars), W / 2, H * 0.16 + 30);
+    ctx.fillStyle = '#22d3ee'; ctx.font = 'bold 46px system-ui, sans-serif';
+    ctx.fillText(String(num(d.score)), W / 2, H * 0.16 + 82);
+    ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('关卡收获总结', W / 2, H * 0.16 + 105);
+    // 四格收获摘要（击杀 / 连击 / 用时 / 评级），随数字滚动
+    var gx = W * 0.12, gy = H * 0.16 + 122, gw = W * 0.76, gh = 38;
+    var cells = [
+      ['击杀', num(d.kills)], ['连击', num(d.maxCombo)],
+      ['用时', num(d.elapsed) + 's'], ['评级', stars === 3 ? 'S' : (stars === 2 ? 'A' : (stars === 1 ? 'B' : 'C'))]
+    ];
+    ctx.textAlign = 'left';
+    cells.forEach(function (c, i) {
+      var cx = gx + (i % 2) * (gw / 2 + 2), cy = gy + Math.floor(i / 2) * (gh + 6);
+      ctx.fillStyle = 'rgba(34,211,238,0.07)'; ctx.strokeStyle = 'rgba(56,189,248,0.25)'; ctx.lineWidth = 1;
+      self._rr(ctx, cx, cy, gw / 2 - 4, gh, 8); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#94a3b8'; ctx.font = '11px system-ui, sans-serif'; ctx.fillText(c[0], cx + 10, cy + 24);
+      ctx.fillStyle = '#67e8f9'; ctx.font = 'bold 15px system-ui, sans-serif';
+      ctx.textAlign = 'right'; ctx.fillText(String(c[1]), cx + gw / 2 - 14, cy + 25); ctx.textAlign = 'left';
+    });
+    ctx.textAlign = 'center';
+    var bw = Math.min(W - 60, 320), bx = (W - bw) / 2, y = H * 0.48;
+    var nx = d.win && d.mode === 'level' ? self._nextLevelInfo() : null;
+    if (nx) {
+      this._button('进入下一关 →', bx, y, bw, 46, function () {
+        var panel = self.root;
+        if (panel) panel.classList.remove('active');
+        self.pendingResult = null;
+        self._start(nx.chapterId, self.lastDiff || CFG.DIFFICULTY.easy, nx.levelIndex);
+      }, 'primary');
+    }
+    var off = nx ? 54 : 0;
+    this._button('再来一局', bx, y + off, bw, 46, function () {
       if (d.mode === 'daily') self._startDaily(self.lastDiff);
-      else if (d.mode === 'endless') self.engine.start({ difficulty: CFG.DIFFICULTY.hard,
-        charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english), mode: 'endless',
-        fireMode: self.fireMode, speakEnabled: !!self.profile.speakEnabled,
-        battlePets: self._battlePets() });
+      else if (d.mode === 'endless') self._startEndless();
       else self._start(self.selChapter, self.lastDiff);
-    }, 'primary');
-    this._button('看广告 · 分数翻倍 ×2', bx, y + 62, bw, 50, function () {
+    }, nx ? 'normal' : 'primary');
+    this._button('看广告 · 分数翻倍 ×2', bx, y + off + 54, bw, 46, function () {
       self.platform.showRewarded(TS.Platform.adId('double', self.platform.name), '结算翻倍').then(function (ok) {
         if (ok) { d.score *= 2; self.profile.bestScore = Math.max(self.profile.bestScore, d.score);
           self.storage.saveProfile(self.profile); self._toast('翻倍成功！'); }
       });
     }, 'gold');
     if (!d.win && d.difficulty !== 'easy') {
-      this._button('看广告 · 复活继续', bx, y + 124, bw, 50, function () {
+      this._button('看广告 · 复活继续', bx, y + off + 108, bw, 46, function () {
         self.platform.showRewarded(TS.Platform.adId('revive', self.platform.name), '复活').then(function (ok) {
           if (ok) { self.engine.revive(); self.screen = 'game'; }
         });
       });
     }
-    this._button('返回主菜单', bx, y + (d.difficulty !== 'easy' && !d.win ? 186 : 124), bw, 46, function () {
+    this._button('返回主菜单', bx, y + off + (d.difficulty !== 'easy' && !d.win ? 162 : 108), bw, 42, function () {
       self.engine.stop(); self.screen = 'menu';
     });
     this.buttons.forEach(function (b) { self._drawButton(ctx, b); });
+  };
+
+  MiniApp.prototype._nextLevelInfo = function () {
+    var ch = this.selChapter || 1, idx = (this.selLevel || 0) + 1;
+    if (idx >= CFG.LEVELS_PER_CHAPTER) { ch++; idx = 0; }
+    return ch <= CFG.CHAPTERS.length ? { chapterId: ch, levelIndex: idx } : null;
   };
 
   // ---------- v2：宠物页（canvas 简化版） ----------

@@ -64,6 +64,7 @@
   });
 
   // 结算按钮
+  document.getElementById('ts-next-level').onclick = function () { app.nextLevel(); };
   document.getElementById('ts-retry').onclick = function () { app.retry(); };
   document.getElementById('ts-double').onclick = function () { app.watchDouble(); };
   document.getElementById('ts-revive').onclick = function () { app.watchRevive(); };

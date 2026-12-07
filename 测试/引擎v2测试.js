@@ -222,17 +222,45 @@ try {
   const near2 = n1._nearestEnemy(n1.player.x, n1.player.y);
   ok('距离并列时有确定结果', !!near2);
 
-  console.log('== 曲线追踪子弹 ==');
+  console.log('== v15 攻击成长：直线 → 追踪 ==');
   let c1 = newEngine();
+  const T15 = TS.config.TUNING;
+  ok('初始不追踪且弹速较慢', !c1.bulletHoming && c1.bulletSpeed === T15.straightBulletSpeed);
+  ok('初始射速受基础倍率压制', c1.fireRateMul === T15.baseShotRateMul &&
+    c1.fireInterval > 1 / c1.autoRate);
   c1.enemies = [mkEnemy('9', c1.player.x + 140, c1.player.y - 260)];
   c1._shootTimer = 0;
   c1._update(0.016);
   ok('自动射击生成子弹', c1.bullets.length > 0);
-  ok('子弹锁定最近目标', c1.bullets[0].target === c1.enemies[0]);
-  const b0 = c1.bullets[0];
+  ok('初始子弹不索敌', c1.bullets[0].target === null && !c1.bullets[0].homing);
+  const straight = c1.bullets[0];
   for (let i = 0; i < 12; i++) c1._update(0.016);
-  ok('子弹向目标横向偏移（走曲线）', b0.x > c1.player.x + 1);
-  ok('子弹沿曲线爬升', b0.y < c1.player.y - 10);
+  ok('初始子弹走直线', Math.abs(straight.x - c1.player.x) < 0.01);
+  ok('初始子弹向上爬升', straight.y < c1.player.y - 10);
+
+  let c2 = newEngine();
+  c2.start({ difficulty: 'easy', weaponEffect: { effect: 'seek', color: '#fbbf24' } });
+  ok('装备追踪弹解锁索敌', c2.bulletHoming && c2.gearHoming && c2.bulletSpeed === T15.homingBulletSpeed);
+  c2.enemies = [mkEnemy('9', c2.player.x + 140, c2.player.y - 260)];
+  c2._shootTimer = 0;
+  c2._update(0.016);
+  ok('追踪子弹锁定最近目标', c2.bullets[0].target === c2.enemies[0]);
+  const b0 = c2.bullets[0];
+  for (let i = 0; i < 12; i++) c2._update(0.016);
+  ok('子弹向目标横向偏移（走曲线）', b0.x > c2.player.x + 1);
+  ok('子弹沿曲线爬升', b0.y < c2.player.y - 10);
+
+  let c3 = newEngine();
+  const rate0 = c3.fireRateMul;
+  c3.start({ difficulty: 'easy', weaponEffect: { effect: 'rapid', color: '#4ade80' } });
+  ok('装备疾风弹提升射速', c3.fireRateMul > rate0 && c3.fireInterval < 1 / (c3.autoRate * T15.baseShotRateMul));
+  c3.start({ difficulty: 'easy' });
+  const rateGear = c3.fireRateMul;
+  c3._pickupPowerup({ x: c3.player.x, y: c3.player.y, big: false, kind: 'sword' });
+  c3._pickupPowerup({ x: c3.player.x, y: c3.player.y, big: false, kind: 'sword' });
+  ok('火力道具叠加射速并解锁追踪', c3.powerLevel >= 2 && c3.bulletHoming && c3.fireRateMul > rateGear);
+  c3.powerLevel = 0; c3.powerTimer = 0; c3._recalcFirePower();
+  ok('道具到期回到直击', !c3.bulletHoming && c3.fireRateMul === rateGear);
 
   console.log('== 生成间距唯一 ==');
   let u1 = newEngine();

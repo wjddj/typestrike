@@ -61,18 +61,19 @@
     ctx.globalAlpha = 1;
   };
 
-  // ---------- 子弹（自动追踪最近目标，走曲线） ----------
-  function Bullet(x, y, target, spread) {
+  // ---------- 子弹（v15：开局直线慢弹，解锁后追踪快弹） ----------
+  function Bullet(x, y, target, spread, homing, speed) {
     this.x = x; this.y = y;
     this.target = target || null;
     this.spread = spread || 0;    // v9：齐射侧翼偏移，让多发子弹散开
     this.dead = false;
     this.ang = -Math.PI / 2;      // 初始朝上
-    this.homing = true;           // 追踪开关
+    this.homing = homing !== false; // v15：由玩家能力决定，默认保留旧语义
+    this.speed = speed || T.bulletSpeed;
     this.trail = [];
   }
   Bullet.prototype.update = function (dt) {
-    var sp = T.bulletSpeed;
+    var sp = this.speed || T.bulletSpeed;
     var wantAng;
     if (this.homing && this.target && !this.target.dead) {
       var tx = this.target.x + this.spread;
@@ -96,11 +97,15 @@
   };
   Bullet.prototype.draw = function (ctx) {
     var c = Math.cos(this.ang), s = Math.sin(this.ang);
+    // v15：直线弹是暗青细线，追踪弹是金色带弧线拖尾，一眼看出能力状态
+    var trailCol = this.homing ? 'rgba(251,191,36,0.5)' : 'rgba(103,232,249,0.22)';
+    var coreCol = this.homing ? '#fde68a' : '#a5f3fc';
+    var glowCol = this.homing ? '#fbbf24' : '#22d3ee';
     // 拖尾（曲线轨迹）
     if (this.trail.length > 1) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(34,211,238,0.35)';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = trailCol;
+      ctx.lineWidth = this.homing ? 3.5 : 2;
       ctx.beginPath();
       ctx.moveTo(this.trail[0].x, this.trail[0].y);
       for (var i = 1; i < this.trail.length; i++) ctx.lineTo(this.trail[i].x, this.trail[i].y);
@@ -108,11 +113,11 @@
       ctx.restore();
     }
     ctx.save();
-    ctx.strokeStyle = '#a5f3fc';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = coreCol;
+    ctx.lineWidth = this.homing ? 4 : 3;
     ctx.lineCap = 'round';
-    ctx.shadowColor = '#22d3ee';
-    ctx.shadowBlur = 10;
+    ctx.shadowColor = glowCol;
+    ctx.shadowBlur = this.homing ? 12 : 6;
     ctx.beginPath();
     ctx.moveTo(this.x - c * 8, this.y - s * 8);
     ctx.lineTo(this.x + c * 8, this.y + s * 8);
@@ -447,6 +452,12 @@
     // v6 平衡：射速与怪血量都随等级增长，TTK 保持稳定（见 config.BALANCE）
     this.chapterId = 1;
     this.autoRate = CFG.autoFireRate(1);
+    // v15：攻击能力状态。初始慢速直线，装备/道具逐步解锁追踪与射速
+    this.gearHoming = false;
+    this.gearRateMul = 1;
+    this.fireRateMul = T.baseShotRateMul;
+    this.bulletHoming = false;
+    this.bulletSpeed = T.straightBulletSpeed;
     this.fireInterval = 1 / this.autoRate;
     this.enemyHpHits = CFG.enemyHits(0, 1, 1);
     this.enemyHpPoints = CFG.enemyHp(1, 1);
@@ -457,6 +468,7 @@
       hp: this.enemyHpPoints, def: this.enemyDefPoints, damage: this.damagePerShot,
       ttk: 0, level: 1
     };
+    this._recalcFirePower();
 
     // 实体
     // v10：战机基准位置上移，给机下「目标输入栏」留出位置
@@ -678,6 +690,24 @@
     return Math.min(T.maxKeyCost, Math.max(1, avg));
   };
 
+  // v15：把「初始慢速直线」与装备/成长/道具加成统一折算成本局射击参数。
+  // 后续任何能力变化（拾取火力、道具到期、换装备）都走这里，避免各处各算一套。
+  Engine.prototype._recalcFirePower = function () {
+    var atk = (this.charStats && this.charStats.atk) || 0;
+    var atkMul = 1 + Math.min(T.maxAtkRateBonus, Math.max(0, atk) * T.ratePerAtk);
+    var powerMul = 1 + this.powerLevel * T.ratePerPower;
+    this.fireRateMul = T.baseShotRateMul * this.gearRateMul * atkMul * powerMul;
+    this.bulletHoming = !!this.gearHoming || this.powerLevel >= T.homingPowerLevel;
+    this.bulletSpeed = this.bulletHoming ? T.homingBulletSpeed : T.straightBulletSpeed;
+    this.fireInterval = 1 / Math.max(0.35, this.autoRate * this.fireRateMul);
+    if (this.metrics) {
+      this.metrics.fireRate = +(1 / this.fireInterval).toFixed(2);
+      this.metrics.homing = this.bulletHoming;
+      this.metrics.fireRateMul = +this.fireRateMul.toFixed(2);
+      this.metrics.ttk = +(this.enemyHpHits / this.metrics.fireRate).toFixed(1);
+    }
+  };
+
   Engine.prototype.start = function (cfg) {
     cfg = cfg || {};
     this.audio.resume();
@@ -745,6 +775,12 @@
     this.powerups = [];
     this.itemFlys = [];
     this.enemyBullets = [];
+    // v15：装备决定初始能力。追踪弹解锁索敌，疾风弹加速，其余攻击特效给小额加速。
+    var fx = cfg.weaponEffect || this.weaponEffect || null;
+    var eff = fx && fx.effect;
+    this.gearHoming = eff === 'seek';
+    this.gearRateMul = eff === 'rapid' ? 1.35 : (eff && eff !== 'seek' ? 1.12 : 1);
+    this._recalcFirePower();
     if (this.pixelFx) this.pixelFx.reset();
     if (this.audio.startMusic) this.audio.startMusic(this.chapterId >= 4 ? 'boss' : 'stage');
     // v10：战机从屏幕下方飞入；目标栏清空
@@ -854,7 +890,7 @@
     // v9：火力道具到期自动降级
     if (this.powerTimer > 0) {
       this.powerTimer -= dt;
-      if (this.powerTimer <= 0) this.powerLevel = 0;
+      if (this.powerTimer <= 0) { this.powerLevel = 0; this._recalcFirePower(); }
     }
 
     // 自动开火：仅 auto 模式。input 模式改由 typeChar 发字弹
@@ -867,11 +903,15 @@
           function (en) { return self._canHit(en); });
         if (aim) {
           this._shootTimer = this.fireInterval;
-          // v9：火力道具让子弹齐射，散布角随发数增大
+          // v15：未解锁追踪时打直线弹，多发放按出膛位置并排；解锁后走曲线索敌
           var shots = 1 + this.powerLevel;
           for (var si = 0; si < shots; si++) {
             var off = (si - (shots - 1) / 2) * 9;
-            this.bullets.push(new Bullet(this.player.x, this.player.y - 18, aim, off));
+            var bx = this.player.x + (this.bulletHoming ? 0 : off);
+            this.bullets.push(new Bullet(bx, this.player.y - 18,
+              this.bulletHoming ? aim : null,
+              this.bulletHoming ? off : 0,
+              this.bulletHoming, this.bulletSpeed));
           }
           this.audio.shoot();
         } else {
@@ -901,7 +941,8 @@
 
     // 更新子弹：目标失效的子弹重新锁定最近的已进入射程的敌人
     this.bullets.forEach(function (b) {
-      if (!b.target || b.target.dead) {
+      // v15：只有解锁追踪的子弹才重新索敌；直线弹始终保持无目标
+      if (b.homing && (!b.target || b.target.dead)) {
         b.target = self._nearestEnemy(b.x, b.y, function (en) { return self._canHit(en); });
       }
       b.update(dt);
@@ -1146,6 +1187,7 @@
       score: this.score, combo: this.combo, kills: this.kills,
       missed: this.missed, maxMiss: this.maxMiss, elapsed: this.elapsed,
       bombs: this.bombs, bombCd: Math.max(0, this.bombCd), power: this.powerLevel,
+      homing: this.bulletHoming, fireRate: +(1 / this.fireInterval).toFixed(2),
       remaining: Math.max(0, this.enemyQuota - this.levelResolved), quota: this.enemyQuota
     });
   };
@@ -1556,8 +1598,15 @@
   // 拾取：冲击环 + 火花 + 图标飞入 HUD，做出「装备入袋」的反馈
   Engine.prototype._pickupPowerup = function (pu) {
     var gain = pu.big ? 2 : 1;
+    var hadHoming = this.bulletHoming;
     this.powerLevel = Math.min(T.powerMax, this.powerLevel + gain);
     this.powerTimer = T.powerDuration;
+    this._recalcFirePower();
+    // v15：火力升到 2 级解锁追踪打击，给一次明确的能力播报
+    if (!hadHoming && this.bulletHoming && !this.gearHoming) {
+      this._float(this.player.x, this.player.y - 92, '解锁追踪打击！', '#fde047', 19);
+      if (this.audio.combo) this.audio.combo(3);
+    }
     // v12：独立的「装备到手」音效，大掉落用更高更长的版本
     if (this.audio.pickup) this.audio.pickup(pu.big || (pu.rarity || 0) >= 4);
     else if (this.audio.coin) this.audio.coin();

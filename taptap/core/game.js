@@ -281,7 +281,7 @@
       firemode: function (d) { self._onFireMode(d); },
       sequence: function (d) { self._onSequence(d); },
       perfect: function (d) { self._toast('完美击杀！'); },
-      boss: function (d) { self._toast('BOSS 来袭！按顺序击中字符'); },
+      boss: function (d) { self._toast('BOSS 来袭！按顺序输入机下目标'); },
       result: function (d) { self._onResult(d); }
     };
     // v9：炸弹按钮（空格键在引擎里绑定）
@@ -293,7 +293,7 @@
     this._updateCharBtn();
   };
 
-  // v10：敌机字符显示 / 隐藏。隐藏后靠机下目标栏读数输入，画面更干净。
+  // v11：怪身上不再有数字，显隐开关控制「机下目标栏」，想纯看机身躲弹就关掉。
   GameApp.prototype.toggleCharVisible = function () {
     this._showChar = !this._showChar;
     this.engine.setCharVisible(this._showChar);
@@ -301,13 +301,13 @@
     try {
       if (global.localStorage) global.localStorage.setItem('ts_show_char', this._showChar ? '1' : '0');
     } catch (e) { /* 隐私模式下忽略 */ }
-    this._toast(this._showChar ? '敌机字符已显示' : '敌机字符已隐藏 · 看机下目标栏输入');
+    this._toast(this._showChar ? '机下目标栏已显示' : '机下目标栏已隐藏 · 靠记忆输入');
   };
 
   GameApp.prototype._updateCharBtn = function () {
     var btn = this.root.querySelector('#ts-char-btn');
     if (!btn) return;
-    btn.textContent = this._showChar ? '字 显' : '字 隐';
+    btn.textContent = this._showChar ? '栏 显' : '栏 隐';
     btn.classList.toggle('hidden-mode', !this._showChar);
   };
 
@@ -362,6 +362,8 @@
       mode: 'level',
       fireMode: this.fireMode,
       chapterId: chapterId,
+      levelIndex: levelIndex,
+      enemyQuota: CFG.levelEnemyQuota(chapterId, levelIndex, difficulty),
       showChar: this._showChar,
       charStats: this.profile.playerStats.final,
       speakEnabled: this._speakEnabled(),
@@ -451,6 +453,16 @@
       cb.textContent = d.combo > 1 ? ('COMBO ×' + d.combo) : '';
       cb.classList.toggle('hot', d.combo >= CFG.TUNING.comboThreshold);
     }
+    var remain = this.root.querySelector('#ts-remain');
+    if (remain) {
+      if (d.quota > 0) {
+        remain.textContent = '剩余怪 ' + d.remaining + '/' + d.quota;
+        remain.classList.toggle('last', d.remaining <= 3);
+      } else {
+        remain.textContent = '剩余怪 ∞';
+        remain.classList.remove('last');
+      }
+    }
     var miss = this.root.querySelector('#ts-miss');
     if (miss) {
       var left = Math.max(0, d.maxMiss - d.missed);
@@ -460,6 +472,10 @@
     // v9：炸弹数量与冷却
     var bomb = this.root.querySelector('#ts-bomb-num');
     var bombBtn = this.root.querySelector('#ts-bomb-btn');
+    // v15：拾取火力解锁追踪 / 加速时，指标条随状态实时刷新
+    var abilityKey = (d.homing ? 'H' : 'S') + '/' + d.fireRate;
+    if (this._abilityKey !== undefined && this._abilityKey !== abilityKey) this._renderMetrics();
+    this._abilityKey = abilityKey;
     if (bomb) bomb.textContent = d.bombs === undefined ? 3 : d.bombs;
     if (bombBtn) {
       var cooling = (d.bombCd || 0) > 0;
@@ -508,6 +524,7 @@
       '血 ' + (m.hp || 0),
       '防 ' + (m.def || 0),
       '每发 ' + (m.damage || 0),
+      '弹 ' + (m.homing ? '追踪' : '直线'),
       'TTK ' + (m.ttk || 0).toFixed(1) + 's'
     ];
     el.innerHTML = parts.map(function (t, i) {
@@ -564,20 +581,101 @@
     var title = panel.querySelector('.ts-result-title');
     title.textContent = d.win ? '任务完成！' : '任务失败';
     title.style.color = d.win ? '#4ade80' : '#f87171';
-    panel.querySelector('.ts-result-score').textContent = d.score;
-    var rewardLine = this._lastReward
-      ? ' · 金币 +' + this._lastReward.coins + ' · 经验 +' + this._lastReward.exp
-        + (this._lastReward.leveled ? ' · 升级×' + this._lastReward.leveled : '')
-      : '';
-    panel.querySelector('.ts-result-detail').textContent =
-      '最高连击 ' + d.maxCombo + ' · 击杀 ' + d.kills + ' · 用时 ' + Math.round(d.elapsed) + '秒' + rewardLine;
+    var scoreEl = panel.querySelector('.ts-result-score');
+    scoreEl.textContent = '0';
+    var sub = panel.querySelector('#ts-result-sub');
+    if (sub) {
+      var lv = this.currentLevel;
+      var ch = lv && CFG.CHAPTERS[lv.chapterId - 1];
+      sub.textContent = lv
+        ? ('第' + lv.chapterId + '章 ' + (ch ? ch.name : '') + ' · 第' + (lv.levelIndex + 1) + '关 · ' + d.difficulty)
+        : (d.mode === 'daily' ? '每日挑战' : (d.mode === 'endless' ? '无尽模式' : '本局'));
+    }
+    panel.querySelector('.ts-result-detail').textContent = d.win ? '关卡收获总结' : '战斗收获总结';
+    // v15：动态计数。每行从 0 滚到真实值，星级弹出，让结算有「战果入账」的感觉。
+    var stars = d.win ? this._lastStars(d) : 0;
+    var rank = stars === 3 ? 'S' : (stars === 2 ? 'A' : (stars === 1 ? 'B' : 'C'));
+    var rewards = this._lastReward || { coins: 0, exp: 0 };
+    var values = {
+      kills: d.kills || 0, combo: d.maxCombo || 0,
+      time: Math.round(d.elapsed || 0), coins: rewards.coins, exp: rewards.exp, rank: rank
+    };
+    var harvest = panel.querySelector('#ts-result-harvest');
+    if (harvest) {
+      harvest.querySelectorAll('[data-h]').forEach(function (b) {
+        b.textContent = b.dataset.h === 'rank' ? values.rank : '0';
+      });
+      this._animateHarvest(scoreEl, harvest, d.score || 0, values);
+    } else {
+      scoreEl.textContent = d.score;
+    }
     var starBox = panel.querySelector('.ts-result-stars');
-    starBox.textContent = d.win ? ('★'.repeat(this._lastStars(d)) + '☆'.repeat(3 - this._lastStars(d))) : '';
+    starBox.classList.remove('pop');
+    // 触发重排后再加动画类，保证每局结算都会重新播放
+    void starBox.offsetWidth;
+    starBox.textContent = d.win ? ('★'.repeat(stars) + '☆'.repeat(3 - stars)) : '';
+    if (d.win) starBox.classList.add('pop');
+
+    // v15：胜利闯关且有下一关时才显示「进入下一关」
+    var nextBtn = panel.querySelector('#ts-next-level');
+    this._nextLevel = (d.win && d.mode === 'level') ? this._nextLevelInfo() : null;
+    if (nextBtn) nextBtn.style.display = this._nextLevel ? '' : 'none';
 
     // 复活按钮：仅失败 + 非简单模式 + 未复活过
     var reviveBtn = panel.querySelector('#ts-revive');
     reviveBtn.style.display = (!d.win && d.difficulty !== 'easy') ? '' : 'none';
     this.platform.showBanner && this.platform.showBanner(TS.Platform.adId('banner', this.platform.name));
+  };
+
+  // 结算数字逐个滚到位；无 requestAnimationFrame（小游戏/测试）时直接落终值
+  GameApp.prototype._animateHarvest = function (scoreEl, harvest, score, values) {
+    var self = this;
+    var cells = Array.prototype.slice.call(harvest.querySelectorAll('[data-h]'));
+    var finish = function () {
+      scoreEl.textContent = score;
+      cells.forEach(function (b) {
+        var k = b.dataset.h;
+        b.textContent = k === 'time' ? (values[k] + 's') : values[k];
+      });
+    };
+    if (typeof requestAnimationFrame !== 'function') { finish(); return; }
+    if (this._harvestRaf) cancelAnimationFrame(this._harvestRaf);
+    var start = null, dur = 850;
+    var step = function (ts) {
+      if (start === null) start = ts;
+      var p = Math.min(1, (ts - start) / dur);
+      var e = 1 - Math.pow(1 - p, 3);   // ease-out cubic
+      scoreEl.textContent = Math.round(score * e);
+      cells.forEach(function (b) {
+        var k = b.dataset.h;
+        if (k === 'rank') { b.textContent = values.rank; return; }
+        var v = Math.round(values[k] * e);
+        b.textContent = k === 'time' ? (v + 's') : v;
+      });
+      if (p < 1) self._harvestRaf = requestAnimationFrame(step);
+      else { self._harvestRaf = null; finish(); }
+    };
+    this._harvestRaf = requestAnimationFrame(step);
+  };
+
+  // 下一关：章内顺延，第 5 关通关后进入下一章第 1 关；最后一章最后一关没有下一关
+  GameApp.prototype._nextLevelInfo = function () {
+    var lv = this.currentLevel;
+    if (!lv) return null;
+    var ch = lv.chapterId, idx = lv.levelIndex + 1;
+    if (idx >= CFG.LEVELS_PER_CHAPTER) { ch++; idx = 0; }
+    if (ch > CFG.CHAPTERS.length) return null;
+    return { chapterId: ch, levelIndex: idx };
+  };
+
+  GameApp.prototype.nextLevel = function () {
+    var nx = this._nextLevel || this._nextLevelInfo();
+    if (!nx) { this.backToMenu(); return; }
+    var btn = this.root.querySelector('#ts-result');
+    if (btn) btn.classList.remove('active');
+    this.pendingResult = null;
+    this._nextLevel = null;
+    this.startLevel(nx.chapterId, nx.levelIndex, this.currentDifficulty || CFG.DIFFICULTY.easy);
   };
 
   GameApp.prototype._lastStars = function (d) {
@@ -599,6 +697,7 @@
         r.score *= 2;
         self.profile.bestScore = Math.max(self.profile.bestScore, r.score);
         self.storage.saveProfile(self.profile);
+        if (self._harvestRaf) { cancelAnimationFrame(self._harvestRaf); self._harvestRaf = null; }
         self.root.querySelector('.ts-result-score').textContent = r.score;
         self._toast('翻倍成功！+' + bonus);
       });

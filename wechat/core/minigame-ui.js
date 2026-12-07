@@ -84,6 +84,7 @@
     this.storage.saveProfile(p);
     this.screen = 'result';
     this.lastResult = d;
+    this._resultT0 = Date.now();
   };
 
   MiniApp.prototype._bindTouch = function () {
@@ -508,12 +509,32 @@
     return out.slice(0, 2);
   };
 
-  MiniApp.prototype._start = function (chapterId, diff) {
+  // v15：小游戏端同样按已装备武器决定追踪/加速能力
+  MiniApp.prototype._gearEffect = function () {
+    var p = this.profile, fx = null, self = this;
+    (p.equipped || []).forEach(function (id) {
+      (p.equipment || []).forEach(function (eq) {
+        if (eq.id !== id || !eq.skill) return;
+        var sk = TS.data.EQUIPMENT.weaponSkills.filter(function (w) { return w.id === eq.skill; })[0];
+        if (sk) fx = { effect: sk.effect, color: sk.color, name: sk.name };
+      });
+    });
+    return fx;
+  };
+
+  MiniApp.prototype._start = function (chapterId, diff, levelIndex) {
     if (!this._payStamina('level')) return;
     this.lastDiff = diff;
-    this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(chapterId, this.selLevel || 0),
+    // v15：允许「下一关」直接带关卡号进入，同时同步选择状态给 HUD/扫荡
+    var idx = levelIndex === undefined ? (this.selLevel || 0) : levelIndex;
+    this.selChapter = chapterId;
+    this.selLevel = idx;
+    this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(chapterId, idx),
       mode: 'level', fireMode: this.fireMode, chapterId: chapterId,
+      levelIndex: idx,
+      enemyQuota: CFG.levelEnemyQuota(chapterId, idx, diff),
       charStats: this.profile.playerStats ? this.profile.playerStats.final : null,
+      weaponEffect: this._gearEffect(),
       speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
 
@@ -537,6 +558,8 @@
     this.lastDiff = diff;
     this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(7, 4),
       mode: 'daily', seed: CFG.dailySeed(), fireMode: this.fireMode,
+      charStats: this.profile.playerStats ? this.profile.playerStats.final : null,
+      weaponEffect: this._gearEffect(),
       speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
 
@@ -545,6 +568,8 @@
     this.engine.start({ difficulty: CFG.DIFFICULTY.hard,
       charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english),
       mode: 'endless', fireMode: this.fireMode,
+      charStats: this.profile.playerStats ? this.profile.playerStats.final : null,
+      weaponEffect: this._gearEffect(),
       speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
 
@@ -693,17 +718,23 @@
     ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 12;
     ctx.fillText(String(e.score), 16, 14);
     ctx.shadowBlur = 0;
+    // v13：剩余怪数（关卡有限配额，每日/无尽显示 ∞）
+    ctx.fillStyle = e.enemyQuota > 0 ? '#a5f3fc' : '#94a3b8';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText('剩余怪 ' + (e.enemyQuota > 0
+      ? (Math.max(0, e.enemyQuota - e.levelResolved) + '/' + e.enemyQuota) : '∞'), 16, 44);
     ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
-    ctx.fillText('容错 ' + Math.max(0, e.maxMiss - e.missed), 16, 50);
+    ctx.fillText('容错 ' + Math.max(0, e.maxMiss - e.missed), 16, 64);
     // v8：战斗数值常驻（用户要求显示掉落/射速/血/防）
     var m = e.metrics || {};
     ctx.fillStyle = '#67e8f9'; ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('掉落' + (m.fallSpeed || 0) + ' 射速' + (m.fireRate || 0).toFixed(1) +
-      ' 血' + (m.hp || 0) + ' 防' + (m.def || 0) + ' TTK' + (m.ttk || 0).toFixed(1) + 's', 16, 68);
+      ' 弹' + (m.homing ? '追踪' : '直线') + ' 血' + (m.hp || 0) + ' 防' + (m.def || 0) +
+      ' TTK' + (m.ttk || 0).toFixed(1) + 's', 16, 82);
     // 发射模式
     ctx.fillStyle = this.fireMode === 'input' ? '#fbbf24' : '#e879f9';
     ctx.font = '12px system-ui, sans-serif';
-    ctx.fillText(this.fireMode === 'input' ? '输入发射·秒杀' : '自动射击', 16, 86);
+    ctx.fillText(this.fireMode === 'input' ? '输入发射·秒杀' : '自动射击', 16, 100);
     // v9：炸弹按钮（右上角，避开连击数字）
     var self = this;
     var bx = W - 104, by = 40, bw = 88, bh = 34;
@@ -740,7 +771,7 @@
     ctx.fillStyle = e.showChar ? '#cbd5e1' : '#fde047';
     ctx.font = 'bold 12px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(e.showChar ? '字 显' : '字 隐', vx + vw / 2, vy + vh / 2);
+    ctx.fillText(e.showChar ? '栏 显' : '栏 隐', vx + vw / 2, vy + vh / 2);
     this.buttons.push({
       label: '', x: vx, y: vy, w: vw, h: vh, style: 'normal', silent: true,
       action: function () { self.engine.setCharVisible(!self.engine.showChar); }
@@ -759,40 +790,77 @@
   MiniApp.prototype._drawResult = function (ctx, W, H) {
     var self = this;
     var d = this.lastResult;
+    // v15：数字滚动入场（800ms），和 Web 端同一套节奏
+    var raw = (Date.now() - (this._resultT0 || Date.now())) / 800;
+    var p = Math.max(0, Math.min(1, raw));
+    var e = 1 - Math.pow(1 - p, 3);
+    var num = function (v) { return Math.round((v || 0) * e); };
     ctx.fillStyle = 'rgba(5,8,25,0.85)'; ctx.fillRect(0, 0, W, H);
     ctx.textAlign = 'center';
     ctx.fillStyle = d.win ? '#4ade80' : '#f87171'; ctx.font = 'bold 28px system-ui, sans-serif';
-    ctx.fillText(d.win ? '任务完成！' : '任务失败', W / 2, H * 0.25);
-    ctx.fillStyle = '#22d3ee'; ctx.font = 'bold 54px system-ui, sans-serif';
-    ctx.fillText(String(d.score), W / 2, H * 0.25 + 70);
-    ctx.fillStyle = '#94a3b8'; ctx.font = '13px system-ui, sans-serif';
-    ctx.fillText('最高连击 ' + d.maxCombo + ' · 击杀 ' + d.kills, W / 2, H * 0.25 + 100);
-    var bw = Math.min(W - 60, 320), bx = (W - bw) / 2, y = H * 0.55;
-    this._button('再来一局', bx, y, bw, 50, function () {
+    ctx.fillText(d.win ? '任务完成！' : '任务失败', W / 2, H * 0.16);
+    var stars = d.win ? (d.missed === 0 ? 3 : (d.missed <= 1 ? 2 : 1)) : 0;
+    ctx.fillStyle = '#fbbf24'; ctx.font = '20px system-ui, sans-serif';
+    ctx.fillText('★'.repeat(stars) + '☆'.repeat(3 - stars), W / 2, H * 0.16 + 30);
+    ctx.fillStyle = '#22d3ee'; ctx.font = 'bold 46px system-ui, sans-serif';
+    ctx.fillText(String(num(d.score)), W / 2, H * 0.16 + 82);
+    ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('关卡收获总结', W / 2, H * 0.16 + 105);
+    // 四格收获摘要（击杀 / 连击 / 用时 / 评级），随数字滚动
+    var gx = W * 0.12, gy = H * 0.16 + 122, gw = W * 0.76, gh = 38;
+    var cells = [
+      ['击杀', num(d.kills)], ['连击', num(d.maxCombo)],
+      ['用时', num(d.elapsed) + 's'], ['评级', stars === 3 ? 'S' : (stars === 2 ? 'A' : (stars === 1 ? 'B' : 'C'))]
+    ];
+    ctx.textAlign = 'left';
+    cells.forEach(function (c, i) {
+      var cx = gx + (i % 2) * (gw / 2 + 2), cy = gy + Math.floor(i / 2) * (gh + 6);
+      ctx.fillStyle = 'rgba(34,211,238,0.07)'; ctx.strokeStyle = 'rgba(56,189,248,0.25)'; ctx.lineWidth = 1;
+      self._rr(ctx, cx, cy, gw / 2 - 4, gh, 8); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#94a3b8'; ctx.font = '11px system-ui, sans-serif'; ctx.fillText(c[0], cx + 10, cy + 24);
+      ctx.fillStyle = '#67e8f9'; ctx.font = 'bold 15px system-ui, sans-serif';
+      ctx.textAlign = 'right'; ctx.fillText(String(c[1]), cx + gw / 2 - 14, cy + 25); ctx.textAlign = 'left';
+    });
+    ctx.textAlign = 'center';
+    var bw = Math.min(W - 60, 320), bx = (W - bw) / 2, y = H * 0.48;
+    var nx = d.win && d.mode === 'level' ? self._nextLevelInfo() : null;
+    if (nx) {
+      this._button('进入下一关 →', bx, y, bw, 46, function () {
+        var panel = self.root;
+        if (panel) panel.classList.remove('active');
+        self.pendingResult = null;
+        self._start(nx.chapterId, self.lastDiff || CFG.DIFFICULTY.easy, nx.levelIndex);
+      }, 'primary');
+    }
+    var off = nx ? 54 : 0;
+    this._button('再来一局', bx, y + off, bw, 46, function () {
       if (d.mode === 'daily') self._startDaily(self.lastDiff);
-      else if (d.mode === 'endless') self.engine.start({ difficulty: CFG.DIFFICULTY.hard,
-        charPool: CFG.CHAR_SETS.words.concat(CFG.CHAR_SETS.english), mode: 'endless',
-        fireMode: self.fireMode, speakEnabled: !!self.profile.speakEnabled,
-        battlePets: self._battlePets() });
+      else if (d.mode === 'endless') self._startEndless();
       else self._start(self.selChapter, self.lastDiff);
-    }, 'primary');
-    this._button('看广告 · 分数翻倍 ×2', bx, y + 62, bw, 50, function () {
+    }, nx ? 'normal' : 'primary');
+    this._button('看广告 · 分数翻倍 ×2', bx, y + off + 54, bw, 46, function () {
       self.platform.showRewarded(TS.Platform.adId('double', self.platform.name), '结算翻倍').then(function (ok) {
         if (ok) { d.score *= 2; self.profile.bestScore = Math.max(self.profile.bestScore, d.score);
           self.storage.saveProfile(self.profile); self._toast('翻倍成功！'); }
       });
     }, 'gold');
     if (!d.win && d.difficulty !== 'easy') {
-      this._button('看广告 · 复活继续', bx, y + 124, bw, 50, function () {
+      this._button('看广告 · 复活继续', bx, y + off + 108, bw, 46, function () {
         self.platform.showRewarded(TS.Platform.adId('revive', self.platform.name), '复活').then(function (ok) {
           if (ok) { self.engine.revive(); self.screen = 'game'; }
         });
       });
     }
-    this._button('返回主菜单', bx, y + (d.difficulty !== 'easy' && !d.win ? 186 : 124), bw, 46, function () {
+    this._button('返回主菜单', bx, y + off + (d.difficulty !== 'easy' && !d.win ? 162 : 108), bw, 42, function () {
       self.engine.stop(); self.screen = 'menu';
     });
     this.buttons.forEach(function (b) { self._drawButton(ctx, b); });
+  };
+
+  MiniApp.prototype._nextLevelInfo = function () {
+    var ch = this.selChapter || 1, idx = (this.selLevel || 0) + 1;
+    if (idx >= CFG.LEVELS_PER_CHAPTER) { ch++; idx = 0; }
+    return ch <= CFG.CHAPTERS.length ? { chapterId: ch, levelIndex: idx } : null;
   };
 
   // ---------- v2：宠物页（canvas 简化版） ----------
@@ -840,20 +908,13 @@
     ctx.globalAlpha = 0.3; ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(x, y, s * 0.55, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
-    // 耳
-    ctx.fillStyle = c;
-    ctx.beginPath(); ctx.moveTo(x - s * 0.19, y - s * 0.10); ctx.lineTo(x - s * 0.26, y - s * 0.33);
-    ctx.lineTo(x - s * 0.06, y - s * 0.22); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(x + s * 0.19, y - s * 0.10); ctx.lineTo(x + s * 0.26, y - s * 0.33);
-    ctx.lineTo(x + s * 0.06, y - s * 0.22); ctx.closePath(); ctx.fill();
-    // 身体
-    ctx.beginPath(); ctx.arc(x, y + s * 0.06, s * 0.27, 0, Math.PI * 2);
-    ctx.fillStyle = c; ctx.globalAlpha = 0.85; ctx.fill();
-    ctx.globalAlpha = 1; ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.stroke();
-    // 眼睛
-    ctx.fillStyle = '#0a0e27';
-    ctx.beginPath(); ctx.arc(x - s * 0.09, y + s * 0.02, s * 0.042, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(x + s * 0.09, y + s * 0.02, s * 0.042, 0, Math.PI * 2); ctx.fill();
+    // v12：与战斗场景同一套 16x16 像素灵兽，不再用矢量圆脸
+    if (TS.PixelArt && TS.PixelArt.drawPet) {
+      TS.PixelArt.drawPet(ctx, q, x, y, s / 16 * 0.92, Date.now() / 1000);
+    } else {
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.arc(x, y + s * 0.06, s * 0.27, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.restore();
   };
 

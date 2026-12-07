@@ -38,7 +38,7 @@ function ok(name, cond) {
 }
 
 try {
-  ['config.js', 'assets.js', 'data.js', 'economy.js', 'pet.js', 'growth.js', 'pronunciation.js', 'pixel-art.js'].forEach(load);
+  ['config.js', 'assets.js', 'data.js', 'economy.js', 'pet.js', 'growth.js', 'pronunciation.js', 'pixel-art.js', 'game.js'].forEach(load);
   const TS = sandbox.TypeStrike;
   const D = TS.data;
   const Eco = TS.Economy, Pet = TS.Pet, G = TS.Growth;
@@ -265,6 +265,14 @@ try {
   ok('宠物页图标改为像素风', svg.indexOf('ts-pixel-pet') >= 0);
   ok('像素图标由 rect 拼成', (svg.match(/<rect/g) || []).length > 40);
   eq('六品质图标都能生成', [0, 1, 2, 3, 4, 5].every(q => TS.Assets.petSvg(q).indexOf('ts-pixel-pet') >= 0), true);
+
+  console.log('== v15 关卡收获与下一关 ==');
+  const nx = TS.GameApp.prototype._nextLevelInfo;
+  eq('章内顺延下一关', nx.call({ currentLevel: { chapterId: 1, levelIndex: 0 } }), { chapterId: 1, levelIndex: 1 });
+  eq('第5关后进入下一章', nx.call({ currentLevel: { chapterId: 1, levelIndex: 4 } }), { chapterId: 2, levelIndex: 0 });
+  eq('最后一关没有下一关', nx.call({ currentLevel: { chapterId: 7, levelIndex: 4 } }), null);
+  ok('疾风弹技能在装备池', D.EQUIPMENT.weaponSkills.some(s => s.effect === 'rapid'));
+  ok('追踪弹技能描述已更新', D.EQUIPMENT.weaponSkills.some(s => s.effect === 'seek' && /解锁追踪/.test(s.desc)));
 
 } catch (e) {
   fail++;

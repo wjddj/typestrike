@@ -77,7 +77,7 @@
    * 输入发射（字弹）依然是秒杀，保证打字永远是最优解。
    */
   var BALANCE = {
-    autoFireBase: 2.2,       // Lv.1 自动射速（发/秒）
+    autoFireBase: 2.2,       // Lv.1 自动射速上限基数（实际射速还要乘 TUNING.baseShotRateMul）
     autoFirePerLevel: 0.02,  // 每级 +2%
     autoFireMax: 4.5,        // 射速上限（发/秒）
     bulletDamage: 10,        // 每发自动子弹的基础伤害（防御按点数减伤）
@@ -245,7 +245,15 @@
       playerBaseY: 118,       // 战机距底部基准高度（给机下目标栏留位）
       playerMinYRatio: 0.52,  // 战机可上移到的最高位置（画面高度比例）
       comboThreshold: 5,      // 连击火焰阈值
-      bulletSpeed: 620,       // 子弹速度 px/s
+      bulletSpeed: 620,       // 子弹速度 px/s（追踪弹，v15 前为初始值）
+      // v15：攻击能力成长。开局只有慢速直线弹，追踪/加速靠装备与道具解锁。
+      baseShotRateMul: 0.48,  // 初始射速倍率（相对 autoRate，约 1 发/秒）
+      straightBulletSpeed: 460, // 初始直线弹速 px/s
+      homingBulletSpeed: 620,   // 解锁追踪后的弹速 px/s
+      ratePerPower: 0.16,     // 每级火力 +16% 射速
+      ratePerAtk: 0.006,      // 每点攻击 +0.6% 射速
+      maxAtkRateBonus: 0.6,   // 攻击带来的射速加成上限
+      homingPowerLevel: 2,    // 火力达到该级解锁追踪打击
       playerSpeed: 340,       // 玩家移动速度 px/s
       baseFallSpeed: 78,      // 基础掉落速度 px/s（配合 engageRatio 标定反应时间）
       killZoneRatio: 0.86,    // 底线位置比例

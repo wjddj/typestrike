@@ -125,7 +125,8 @@
       { id: 'w_fire',  name: '火焰弹', effect: 'flame',  color: '#fb923c', desc: '橙色拖尾 + 小爆炸' },
       { id: 'w_ice',   name: '冰霜弹', effect: 'ice',    color: '#7dd3fc', desc: '蓝色 + 减速' },
       { id: 'w_thunder',name:'雷电弹', effect: 'chain',  color: '#c084fc', desc: '紫色 + 链闪' },
-      { id: 'w_seek',  name: '追踪弹', effect: 'seek',   color: '#fbbf24', desc: '金色 + 自动索敌' }
+      { id: 'w_seek',  name: '追踪弹', effect: 'seek',   color: '#fbbf24', desc: '解锁追踪打击 · 子弹自动索敌' },
+      { id: 'w_rapid', name: '疾风弹', effect: 'rapid',  color: '#4ade80', desc: '射速 +35% · 直线连射更快' }
     ],
     armorSkills: [
       { id: 'ar_shield', name: '护盾', effect: 'shield', desc: '开局护盾' },

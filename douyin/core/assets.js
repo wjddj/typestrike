@@ -160,8 +160,32 @@
     '人面龙身，视为昼瞑为夜'
   ];
 
+  // v12：宠物页图标也换成像素风。与战斗场景共用 PixelArt 的 16x16 网格，
+  // 每格渲染成一个 crispEdges 的 rect，避免矢量圆脸和战斗里像素宠对不上。
+  function pixelPetSvg(q) {
+    var PA = TS.PixelArt;
+    if (!PA || !PA.PET_ROWS || !PA.PET_ROWS[q]) return null;
+    var pal = PA.petPalette(q);
+    var cell = 6, off = 2;
+    var rects = '';
+    PA.PET_ROWS[q].forEach(function (row, y) {
+      for (var x = 0; x < row.length; x++) {
+        var col = pal[row.charAt(x)] || PA.PAL[row.charAt(x)];
+        if (!col) continue;
+        rects += '<rect x="' + (off + x * cell) + '" y="' + (off + y * cell) +
+          '" width="' + cell + '" height="' + cell + '" fill="' + col + '"/>';
+      }
+    });
+    return '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" ' +
+      'class="ts-svg ts-svg-pet ts-pixel-pet" shape-rendering="crispEdges" aria-hidden="true">' +
+      '<rect x="0" y="0" width="100" height="100" fill="' + pal.a + '" opacity=".14"/>' + rects + '</svg>';
+  }
+
   function petSvg(q) {
     q = Math.max(0, Math.min(5, q | 0));
+    var pixel = pixelPetSvg(q);
+    if (pixel) return pixel;
+    // 老环境（未加载 pixel-art.js）回退到原来的矢量造型
     var c = QC[q];
     var inner = [lushu, lili, jiuwei, bifang, taotie, zhulong][q](c);
     return wrap(inner, 'ts-svg-pet');

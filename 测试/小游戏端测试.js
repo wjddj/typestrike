@@ -154,11 +154,25 @@ function testPlatform(dir, apiName, createFn) {
       v8.battlePets === 1 && v8.enginePets === 1 &&
       v8.metrics.hp > 0 && v8.metrics.def >= 0 && v8.metrics.damage > 0;
 
+    // v15：结算动态总结 + 下一关按钮 + 攻击能力解锁（小游戏端）
+    const v15 = {};
+    app.selChapter = 1; app.selLevel = 4;
+    v15.next = app._nextLevelInfo();
+    app.lastResult = { win: true, mode: 'level', difficulty: 'easy', score: 240,
+      kills: 14, maxCombo: 12, missed: 0, elapsed: 22 };
+    app.buttons = [];
+    app._drawResult(app.ctx, app.canvas.width, app.canvas.height);
+    v15.nextBtn = app.buttons.filter(b => /进入下一关/.test(b.label)).length;
+    app.engine.start({ difficulty: TS.config.DIFFICULTY.easy, weaponEffect: { effect: 'seek' } });
+    v15.gearHoming = app.engine.bulletHoming;
+    v15.ok = v15.next && v15.next.chapterId === 2 && v15.next.levelIndex === 0 &&
+      v15.nextBtn === 1 && v15.gearHoming === true;
+
     const result = {
-      platform: dir, ok: !levelsErr && v7.ok && v8.ok,
+      platform: dir, ok: !levelsErr && v7.ok && v8.ok && v15.ok,
       stage: levelsErr ? 'drawLevels' : (!v7.ok ? 'v7' : (!v8.ok ? 'v8' : undefined)),
       err: levelsErr || (!v7.ok ? JSON.stringify(v7) : (!v8.ok ? JSON.stringify(v8) : undefined)),
-      levels: chain, v7, v8,
+      levels: chain, v7, v8, v15,
       platformName: platform.name,
       score: app.engine.score,
       combo: app.engine.combo,

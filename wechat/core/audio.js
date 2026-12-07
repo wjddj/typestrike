@@ -212,6 +212,36 @@
     }
   };
 
+  // v13：装备爆出。和「拾取」分开：先一声低频「嘭」把掉落顶出来，
+  // 再叠一段上行闪光音，听感像宝箱崩开掉装备。大掉落更亮更长。
+  AudioEngine.prototype.drop = function (big) {
+    if (this._throttled('drop', 90)) return;
+    this._noise({ dur: big ? 0.26 : 0.18, vol: big ? 0.2 : 0.14,
+      cutoff: 2600, cutoffEnd: 420 });
+    this._tone({ type: 'triangle', freq: big ? 220 : 180, freqEnd: big ? 90 : 70,
+      dur: 0.18, vol: big ? 0.2 : 0.14 });
+    var base = big ? 660 : 520;
+    this._tone({ type: 'square', freq: base, freqEnd: base * 1.35,
+      dur: 0.09, vol: 0.09, delay: 0.06 });
+    this._tone({ type: 'sine', freq: base * 2, dur: 0.12, vol: 0.07, delay: 0.1 });
+    this._noise({ dur: 0.16, vol: 0.06, cutoff: 6500, filter: 'highpass', delay: 0.08 });
+  };
+
+  // v12：装备到手。和连击/金币都不同的「叮叮叮」上行琶音，
+  // 大掉落多一级高音 + 高频闪光噪声，听感更像小时候打飞机吃到火力。
+  AudioEngine.prototype.pickup = function (big) {
+    if (this._throttled('pickup', 70)) return;
+    var self = this;
+    var notes = big ? [523, 659, 784, 1047, 1319] : [523, 659, 880];
+    notes.forEach(function (f, i) {
+      var d = i * 0.055;
+      self._tone({ type: 'square', freq: f, freqEnd: f * 1.01,
+        dur: big ? 0.14 : 0.11, vol: big ? 0.13 : 0.11, delay: d });
+      self._tone({ type: 'sine', freq: f * 2, dur: 0.08, vol: 0.06, delay: d });
+    });
+    this._noise({ dur: 0.2, vol: big ? 0.1 : 0.07, cutoff: 6200, filter: 'highpass', delay: 0.03 });
+  };
+
   // 金币入袋
   AudioEngine.prototype.coin = function () {
     this._tone({ type: 'triangle', freq: 1180, freqEnd: 1560, dur: 0.1, vol: 0.16 });
