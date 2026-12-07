@@ -513,6 +513,8 @@
     this.lastDiff = diff;
     this.engine.start({ difficulty: diff, charPool: CFG.getCharPool(chapterId, this.selLevel || 0),
       mode: 'level', fireMode: this.fireMode, chapterId: chapterId,
+      levelIndex: this.selLevel || 0,
+      enemyQuota: CFG.levelEnemyQuota(chapterId, this.selLevel || 0, diff),
       charStats: this.profile.playerStats ? this.profile.playerStats.final : null,
       speakEnabled: !!this.profile.speakEnabled, battlePets: this._battlePets() });
   };
@@ -693,17 +695,22 @@
     ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 12;
     ctx.fillText(String(e.score), 16, 14);
     ctx.shadowBlur = 0;
+    // v13：剩余怪数（关卡有限配额，每日/无尽显示 ∞）
+    ctx.fillStyle = e.enemyQuota > 0 ? '#a5f3fc' : '#94a3b8';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText('剩余怪 ' + (e.enemyQuota > 0
+      ? (Math.max(0, e.enemyQuota - e.levelResolved) + '/' + e.enemyQuota) : '∞'), 16, 44);
     ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
-    ctx.fillText('容错 ' + Math.max(0, e.maxMiss - e.missed), 16, 50);
+    ctx.fillText('容错 ' + Math.max(0, e.maxMiss - e.missed), 16, 64);
     // v8：战斗数值常驻（用户要求显示掉落/射速/血/防）
     var m = e.metrics || {};
     ctx.fillStyle = '#67e8f9'; ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('掉落' + (m.fallSpeed || 0) + ' 射速' + (m.fireRate || 0).toFixed(1) +
-      ' 血' + (m.hp || 0) + ' 防' + (m.def || 0) + ' TTK' + (m.ttk || 0).toFixed(1) + 's', 16, 68);
+      ' 血' + (m.hp || 0) + ' 防' + (m.def || 0) + ' TTK' + (m.ttk || 0).toFixed(1) + 's', 16, 82);
     // 发射模式
     ctx.fillStyle = this.fireMode === 'input' ? '#fbbf24' : '#e879f9';
     ctx.font = '12px system-ui, sans-serif';
-    ctx.fillText(this.fireMode === 'input' ? '输入发射·秒杀' : '自动射击', 16, 86);
+    ctx.fillText(this.fireMode === 'input' ? '输入发射·秒杀' : '自动射击', 16, 100);
     // v9：炸弹按钮（右上角，避开连击数字）
     var self = this;
     var bx = W - 104, by = 40, bw = 88, bh = 34;

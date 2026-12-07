@@ -168,6 +168,7 @@
     opts = opts || {};
     this.text = text; this.x = x; this.y = y;
     this.speed = speed; this.color = color;
+    this.baseSpeed = speed; this.baseX = x; this.moveT = 0; this.time = 0;
     this.shield = shield || 0; // 护盾层数，需打多次字符
     this.maxShield = shield || 0;
     this.scale = scale || 1;
@@ -179,6 +180,13 @@
     this.uid = ++Enemy._uid;   // v10：目标栏排序用的稳定 id
     this.muzzle = 0;           // v10：开火枪口闪光计时
     this.kind = opts.kind || 'normal';       // normal / elite / boss
+    // v13：山海经异兽。普通怪按 uid 轮换，精英/序列用九尾狐/毕方，Boss 固定烛龙。
+    this.beast = opts.beast === undefined
+      ? (this.kind === 'boss' ? 5 : (this.kind === 'elite' || this.kind === 'sequence'
+        ? (this.uid % 2 ? 2 : 3) : (this.uid - 1) % 4))
+      : opts.beast;
+    this.act = 0;              // 攻击动作帧：0 待机 / 1 蓄力 / 2 攻击
+    this.actT = 0;             // 动作计时（用于各自的位移）
     this.sequence = opts.sequence || null;   // 序列怪：字符数组
     this.seqIndex = 0;                        // 当前要求输入的序列位置
     this.wrongShield = 0;                     // 错序叠加的护盾
@@ -195,12 +203,41 @@
   }
   Enemy._uid = 0;
 
+  // v13：每只异兽有自己的移动与攻击动作。
+  // 0 鹿蜀冲撞（横向疾冲） 1 狸力踏地（下压） 2 九尾狐飘忽（蛇形）
+  // 3 毕方悬停（上下浮） 4 饕餮横扑（大幅横移） 5 烛龙蜿蜒（S 形）
+  var BEAST_MOTION = [
+    function (e, dt) { e.x += Math.sin(e.moveT * 5) * 46 * dt; },
+    function (e, dt) { e.y += (e.act === 2 ? 60 : Math.sin(e.moveT * 7) * 12) * dt; },
+    function (e, dt) { e.x += Math.sin(e.moveT * 3.2) * 62 * dt; },
+    function (e, dt) { e.y += Math.sin(e.moveT * 4.5) * 22 * dt; },
+    function (e, dt) { e.x += Math.sin(e.moveT * 2.1) * 78 * dt; },
+    function (e, dt) { e.x += Math.sin(e.moveT * 2.6) * 68 * dt; }
+  ];
   Enemy.prototype.update = function (dt, time) {
+    this.time = time;
+    this.moveT += dt;
+    var motion = BEAST_MOTION[this.beast] || BEAST_MOTION[0];
+    motion(this, dt);
+    if (this.x < 18) this.x = 18;
+    if (this.x > 462) this.x = 462;
+    // 攻击前摇：开火倒计时进入 0.45s 就抬爪/张口，给玩家可读的预警
+    if (this.muzzle > 0) {
+      this.act = 2;
+      this.actT = 0.22;
+      this.muzzle -= dt;
+    } else if (this.actT > 0) {
+      this.actT -= dt;
+      if (this.actT <= 0) this.act = 0;
+    } else if (this.fireTimer !== undefined && this.fireTimer < 0.45 && this.fireTimer > 0) {
+      this.act = 1;
+    } else {
+      this.act = 0;
+    }
     this.y += this.speed * dt;
     this.flash -= dt;
     this.knock *= 0.9;
     this.phase += dt * 3;
-    if (this.muzzle > 0) this.muzzle -= dt;
   };
   Enemy.prototype.draw = function (ctx) {
     // v11：怪身上不再画任何数字/字母。所有读数集中在机下目标栏，
@@ -224,7 +261,11 @@
       var half = cell * 0.42;
       var fy = startY - half - 8;
       var fw = cols * cell + 16 - cell * 0.16;
-      if (TS.PixelArt && !flash) {
+      if (TS.PixelArt && TS.PixelArt.drawBeast && !flash) {
+        // v13：Boss 用烛龙，序列精英用九尾狐/毕方；原来的方形机身退成装甲板
+        TS.PixelArt.drawBeast(ctx, this.beast, x, y, (cols * cell) / 18, this.time || 0,
+          { act: this.act });
+      } else if (TS.PixelArt && !flash) {
         var isBoss = this.kind === 'boss';
         var spriteScale = (cols * cell) / (isBoss ? 20 : 16);
         TS.PixelArt.draw(ctx, isBoss ? 'foeBoss' : 'foeSeq', x, y, spriteScale, {
@@ -293,12 +334,15 @@
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
-    // v9：像素机身画在暗底之上；闪白时恢复原来的发光球
-    if (TS.PixelArt && !flash) {
+    // v13：山海经异兽像素机身；闪白时恢复原来的发光球
+    if (TS.PixelArt && TS.PixelArt.drawBeast && !flash) {
+      var artScale = this.scale * (this.kind === 'boss' ? 2.6 : 2.0);
+      TS.PixelArt.drawBeast(ctx, this.beast, x, y, artScale, this.time || 0,
+        { act: this.act, alpha: 0.98 });
+    } else if (TS.PixelArt && !flash) {
       var foe = this.kind === 'boss' ? 'foeC' : (this.kind === 'sequence' || this.kind === 'elite') ? 'foeB' : 'foeA';
-      // 机身要比字符圆大一圈，机翼才露得出来（经典打飞机的「看得见机型」）
-      var artScale = this.scale * (this.kind === 'boss' ? 2.2 : 2.6);
-      TS.PixelArt.draw(ctx, foe, x, y, artScale, { alpha: 0.95 });
+      var oldScale = this.scale * (this.kind === 'boss' ? 2.2 : 2.6);
+      TS.PixelArt.draw(ctx, foe, x, y, oldScale, { alpha: 0.95 });
     } else {
       ctx.fillStyle = flash ? '#fff' : 'rgba(10,15,35,0.9)';
       ctx.strokeStyle = flash ? '#fff' : this.color;
@@ -322,6 +366,14 @@
       ctx.fill();
       ctx.shadowBlur = 0;
       ctx.globalAlpha = 1;
+    }
+    // v13：攻击前摇的红色警示弧，提示这只异兽要开火了
+    if (this.act === 1 && !flash) {
+      ctx.strokeStyle = 'rgba(248,113,113,0.75)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 13 + Math.sin(this.time * 18) * 3, 0, Math.PI * 2);
+      ctx.stroke();
     }
     this._drawHpBar(ctx, x, y - r - 10, r * 2, flash);
     ctx.restore();
@@ -684,6 +736,12 @@
     this._gateHintCd = 0;
     this.random = cfg.seed ? CFG.seededRandom(cfg.seed) : Math.random;
     this.mode = cfg.mode || 'level';
+    // v13：关卡有限怪数。cfg.enemyQuota 由 App 层按章节/关卡传入；
+    // 未传时按章节估算，让「剩余怪数」在任何入口都有值。
+    // 只有 App 层显式传入配额才启用有限关卡；直接 start() 的测试/工具调用保持无限刷怪。
+    this.enemyQuota = Math.max(0, (cfg.enemyQuota || 0) | 0);
+    this.levelResolved = 0;   // 已结算（击杀 + 漏掉）
+    this.levelWon = false;
     this.fireMode = cfg.fireMode || this.fireMode || 'auto';
     if (cfg.showChar !== undefined) this.showChar = !!cfg.showChar;
     if (cfg.charStats) this.charStats = cfg.charStats;
@@ -851,7 +909,10 @@
         var se0 = this.enemies[sci];
         if (!se0.dead && se0.y > -20) onScreen++;
       }
-      if (onScreen >= this.maxOnScreen) {
+      // v13：关卡怪数用完就不再生成，等玩家清完最后一只即通关
+      if (this.enemyQuota > 0 && this.spawnCount >= this.enemyQuota) {
+        this.spawnTimer = 999;
+      } else if (onScreen >= this.maxOnScreen) {
         this.spawnTimer = T.spawnRetryMs;
       } else {
         this.spawnTimer = this.spawnInterval * rand(0.9, 1.1);
@@ -915,6 +976,7 @@
       e.update(dt, this.time);
       if (e.y > killY && !e.dead) {
         e.dead = true;
+        this.levelResolved++;
         this.missed++;
         this.combo = 0;
         this._emit('miss', { missed: this.missed, maxMiss: this.maxMiss });
@@ -1001,6 +1063,7 @@
       if (this.player.invincible <= 0 && pdx * pdx + pdy * pdy < pr * pr) {
         this.enemyBullets.splice(ebi, 1);
         this.missed++;
+        this.levelResolved++;
         this.combo = 0;
         this.player.invincible = 1.2;
         this._shake(T.shakeHeavy);
@@ -1093,10 +1156,18 @@
     if (this._gateHintCd > 0) this._gateHintCd -= dt;
 
     this._updateCandidates();
+    // v13：关卡怪数结算完且场上清空 → 自动通关（每日/无尽模式 quota=0 不受影响）
+    if (this.enemyQuota > 0 && this.state === 'playing' &&
+        this.levelResolved >= this.enemyQuota && this.enemies.length === 0) {
+      this.levelWon = true;
+      this._gameOver(true);
+      return;
+    }
     this._emit('tick', {
       score: this.score, combo: this.combo, kills: this.kills,
       missed: this.missed, maxMiss: this.maxMiss, elapsed: this.elapsed,
-      bombs: this.bombs, bombCd: Math.max(0, this.bombCd), power: this.powerLevel
+      bombs: this.bombs, bombCd: Math.max(0, this.bombCd), power: this.powerLevel,
+      remaining: Math.max(0, this.enemyQuota - this.levelResolved), quota: this.enemyQuota
     });
   };
 
@@ -1356,6 +1427,7 @@
   // 完美序列击杀：雷电链 + 大量金币 + 3 倍分
   Engine.prototype._perfectKill = function (e) {
     e.dead = true;
+    if (!e._counted) { e._counted = true; this.levelResolved++; }
     this._burst(e.x, e.y, '#fde047', T.particleCount * 2, 1.6);
     this.audio.crit();
     this.audio.explode();
@@ -1408,6 +1480,7 @@
 
   Engine.prototype._killEnemy = function (e, byChar) {
     e.dead = true;
+    if (!e._counted) { e._counted = true; this.levelResolved++; }
     // v9：分级表现。Boss 用大爆炸 + 大冲击波，精英中爆炸，普通小爆炸。
     var big = e.kind === 'boss';
     var mid = e.kind === 'sequence' || e.kind === 'elite';
@@ -1497,6 +1570,8 @@
     var col = big ? '#fde047' : '#fbbf24';
     this._ring(x, y, big ? 34 : 24, col);
     this._burst(x, y, col, big ? 16 : 9, 0.7);
+    // v13：爆出瞬间的专属音效（与拾取音分开），一次爆两件也只响一声
+    if (this.audio.drop) this.audio.drop(big);
   };
 
   // 拾取：冲击环 + 火花 + 图标飞入 HUD，做出「装备入袋」的反馈
@@ -1522,17 +1597,38 @@
     this._shake(T.shakeLight);
   };
 
-  // v10：敌弹。精英/Boss 与普通怪都会发，速度慢，给玩家可读的反应时间。
+  // v13：异兽各自的攻击弹幕。依旧受全屏弹数上限约束，慢速可读。
+  // 0 鹿蜀：直线冲撞弹；1 狸力：三发扇形踏地弹；2 九尾狐：三发狐火；
+  // 3 毕方：两发上下火焰；4 饕餮：一枚大咬弹；5 烛龙：双发 S 形电弹。
+  var BEAST_SHOTS = [
+    function (sp) { return [[0, 1.1, 5]]; },
+    function (sp) { return [[-0.28, 0.9, 4], [0, 0.95, 5], [0.28, 0.9, 4]]; },
+    function (sp) { return [[-0.34, 0.95, 4], [0, 1.05, 5], [0.34, 0.95, 4]]; },
+    function (sp) { return [[-0.12, 1.3, 4], [0.12, 1.3, 4]]; },
+    function (sp) { return [[0, 0.75, 8]]; },
+    function (sp) { return [[-0.18, 1.05, 6], [0.18, 1.05, 6]]; }
+  ];
   Engine.prototype._spawnEnemyBullet = function (e, mul) {
     var dx = this.player.x - e.x, dy = this.player.y - e.y;
     var d = Math.sqrt(dx * dx + dy * dy) || 1;
+    var base = Math.atan2(dy, dx);
     var sp = T.enemyBulletSpeed * (mul || 1);
-    this.enemyBullets.push({
-      x: e.x, y: e.y + 12,
-      vx: dx / d * sp, vy: dy / d * sp,
-      r: e.kind === 'boss' ? 6 : 5, life: 8,
-      kind: e.kind || 'normal'
-    });
+    var heavy = e.kind === 'boss' || e.kind === 'elite' || e.kind === 'sequence';
+    // 精英/Boss 用专属双发，普通怪按异兽图纸发弹
+    var shots = heavy ? [[-0.16, 1, e.kind === 'boss' ? 6 : 5], [0.16, 1, e.kind === 'boss' ? 6 : 5]]
+      : BEAST_SHOTS[e.beast || 0](sp);
+    var colors = ['#fca5a5', '#fbbf24', '#c084fc', '#fb923c', '#f87171', '#60a5fa'];
+    var col = colors[e.beast || 0];
+    for (var si = 0; si < shots.length; si++) {
+      if (this.enemyBullets.length >= T.enemyBulletMax) break;
+      var sh = shots[si];
+      var ang = base + sh[0];
+      this.enemyBullets.push({
+        x: e.x, y: e.y + 12,
+        vx: Math.cos(ang) * sp * sh[1], vy: Math.sin(ang) * sp * sh[1],
+        r: sh[2], life: 8, kind: e.kind || 'normal', color: col, beast: e.beast || 0
+      });
+    }
   };
 
   Engine.prototype._float = function (x, y, text, color, size) {
@@ -1698,9 +1794,19 @@
     // v9：敌弹（红色，必须最醒目）+ 火力道具（金色 P）
     this.enemyBullets.forEach(function (eb) {
       ctx.save();
-      ctx.fillStyle = '#ef4444';
-      ctx.shadowColor = '#f87171'; ctx.shadowBlur = 10;
-      ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = eb.color || '#ef4444';
+      ctx.shadowColor = eb.color || '#f87171'; ctx.shadowBlur = 10;
+      // 饕餮大咬弹画成方形，烛龙电弹画成菱形，其余圆弹
+      if (eb.beast === 4) {
+        ctx.fillRect(eb.x - eb.r, eb.y - eb.r, eb.r * 2, eb.r * 2);
+      } else if (eb.beast === 5) {
+        ctx.beginPath();
+        ctx.moveTo(eb.x, eb.y - eb.r); ctx.lineTo(eb.x + eb.r, eb.y);
+        ctx.lineTo(eb.x, eb.y + eb.r); ctx.lineTo(eb.x - eb.r, eb.y);
+        ctx.closePath(); ctx.fill();
+      } else {
+        ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.fillStyle = '#fff';
       ctx.beginPath(); ctx.arc(eb.x - 1, eb.y - 1, 1.5, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
@@ -1728,17 +1834,7 @@
     // v10：机下目标输入栏（1-2 行，画在最上层，不遮战机）
     this._drawDock(ctx);
 
-    // 底线警示
-    var killY = this.H * T.killZoneRatio;
-    ctx.strokeStyle = 'rgba(248,113,113,' + (0.25 + Math.sin(this.time * 4) * 0.1) + ')';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 8]);
-    ctx.beginPath();
-    ctx.moveTo(0, killY);
-    ctx.lineTo(this.W, killY);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
+    // v13：底部虚线已移除（用户要求不显示），漏怪判定仍按 killZoneRatio 生效
     ctx.restore();
 
     // 全屏闪光

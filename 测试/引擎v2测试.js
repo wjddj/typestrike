@@ -13,7 +13,7 @@ function makeCtx() {
   const c = {
     createLinearGradient: () => ({ addColorStop: noop }),
     createRadialGradient: () => ({ addColorStop: noop }),
-    beginPath: noop, arc: noop, rect: noop, moveTo: noop, lineTo: noop,
+    beginPath: noop, arc: noop, ellipse: noop, rect: noop, moveTo: noop, lineTo: noop,
     closePath: noop, fill: noop, stroke: noop, fillRect: noop, strokeRect: noop,
     fillText: noop, save: noop, restore: noop, translate: noop, setTransform: noop,
     clip: noop, setLineDash: noop, clearRect: noop, scale: noop, rotate: noop,
@@ -143,6 +143,8 @@ try {
   e._spawnEnemy();
   const se2 = dropIn(e);
   const wrongCh = se2.sequence[0] === 'Z' ? 'A' : 'Z';
+  // 只留序列怪，避免随机普通怪恰好同字符抢走输入（v13 修正偶发失败）
+  e.enemies = [se2];
   // 输入一个不是当前要求的字符（且场上无普通怪匹配）
   e.typeChar(se2.sequence[1] || wrongCh); // 输第二个 = 错序
   ok('错序后序列重置', se2.seqIndex === 0);
@@ -633,6 +635,78 @@ try {
   vpet._drawBattlePets(vpet.ctx);
   PA.drawPet = origPetDraw;
   eq('出战宠物走像素绘制', petDraws, 2);
+
+  console.log('== v13 异兽 / 关卡剩余怪数 / 爆出音效 ==');
+  ok('六只山海经异兽像素图案齐全', PA.BEAST_ROWS.length === 6 &&
+    PA.BEAST_ROWS.every(rows => rows.length === 18 && rows.every(r => r.length === 18)));
+  eq('异兽名字表', PA.BEAST_NAMES.join(','), '鹿蜀,狸力,九尾狐,毕方,饕餮,烛龙');
+  eq('逐关怪数递增', TS.config.levelEnemyQuota(1, 1, TS.config.DIFFICULTY.normal) >
+    TS.config.levelEnemyQuota(1, 0, TS.config.DIFFICULTY.normal), true);
+  ok('困难关卡怪数更多', TS.config.levelEnemyQuota(1, 0, TS.config.DIFFICULTY.hard) >
+    TS.config.levelEnemyQuota(1, 0, TS.config.DIFFICULTY.easy));
+
+  const v13 = newEngine();
+  v13.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: ['1', '2', '3'],
+    mode: 'level', chapterId: 1, levelIndex: 0, enemyQuota: 2 });
+  eq('关卡怪数配额生效', v13.enemyQuota, 2);
+  let tickData = null;
+  v13.listeners = { tick: d => { tickData = d; } };
+  v13._update(0.016);
+  ok('HUD 收到剩余怪数', tickData && tickData.remaining <= 2 && tickData.quota === 2);
+  eq('未清完不会通关', v13.state, 'playing');
+  v13.enemies.forEach((en, i) => { v13._killEnemy(en, true); });
+  v13.enemies = [];
+  v13._update(0.016);
+  eq('清完配额自动通关', v13.state, 'result');
+  ok('通关标记置位', v13.levelWon);
+
+  const v13b = newEngine();
+  v13b.start({ difficulty: TS.config.DIFFICULTY.easy });
+  v13b.enemies = []; v13b.spawnTimer = 999;
+  v13b._spawnEnemy();
+  const beast = v13b.enemies[0];
+  ok('普通怪分配异兽纹理', beast.beast >= 0 && beast.beast <= 3);
+  const bx = beast.x;
+  beast.beast = 2; // 九尾狐：蛇形横移，避免抽到只做纵向动作的异兽
+  for (let i = 0; i < 30; i++) beast.update(0.05, i * 0.05);
+  ok('异兽有各自的移动轨迹', Math.abs(beast.x - bx) > 0.5);
+  beast.fireTimer = 0.2; beast.update(0.016, 1);
+  ok('开火前有蓄力动作', beast.act === 1);
+  beast.muzzle = 0.18; beast.update(0.016, 1.1);
+  eq('开火瞬间为攻击动作帧', beast.act, 2);
+  let beastDraws = 0;
+  const origDrawBeast = PA.drawBeast;
+  PA.drawBeast = () => { beastDraws++; };
+  beast.draw(v13b.ctx);
+  v13b._drawPowerupBeam(v13b.ctx, { x: 100, y: 300, landY: 400, big: false, t: 1 });
+  PA.drawBeast = origDrawBeast;
+  ok('敌人绘制走异兽像素模块', beastDraws >= 1);
+
+  const v13c = newEngine();
+  v13c.start({ difficulty: TS.config.DIFFICULTY.easy });
+  v13c.enemies = []; v13c.spawnTimer = 999;
+  v13c._spawnEnemy();
+  v13c.enemies[0].beast = 1; v13c.enemies[0].kind = 'normal';
+  v13c.enemies[0].fireTimer = -1; v13c.enemies[0].y = 300;
+  v13c._update(0.016);
+  ok('狸力发出扇形三连弹', v13c.enemyBullets.length === 3);
+  ok('弹幕带异兽颜色', !!v13c.enemyBullets[0].color);
+
+  const v13d = newEngine();
+  v13d.start({ difficulty: TS.config.DIFFICULTY.easy });
+  let dropCalls = 0;
+  v13d.audio.drop = function (big) { dropCalls++; if (big) dropCalls += 10; };
+  v13d.powerups = [];
+  v13d._spawnPowerup(240, 300, { big: true });
+  eq('爆出时播放专属音效', dropCalls, 11);
+  ok('AudioEngine 提供 drop 方法', typeof TS.AudioEngine.prototype.drop === 'function');
+
+  let dashed = 0;
+  const origDash = v13d.ctx.setLineDash;
+  v13d.ctx.setLineDash = function (arr) { if (arr && arr.length) dashed++; };
+  v13d._draw();
+  v13d.ctx.setLineDash = origDash;
+  eq('底部虚线已移除', dashed, 0);
 
 } catch (err) {
   fail++;

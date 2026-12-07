@@ -362,6 +362,8 @@
       mode: 'level',
       fireMode: this.fireMode,
       chapterId: chapterId,
+      levelIndex: levelIndex,
+      enemyQuota: CFG.levelEnemyQuota(chapterId, levelIndex, difficulty),
       showChar: this._showChar,
       charStats: this.profile.playerStats.final,
       speakEnabled: this._speakEnabled(),
@@ -450,6 +452,16 @@
     if (cb) {
       cb.textContent = d.combo > 1 ? ('COMBO ×' + d.combo) : '';
       cb.classList.toggle('hot', d.combo >= CFG.TUNING.comboThreshold);
+    }
+    var remain = this.root.querySelector('#ts-remain');
+    if (remain) {
+      if (d.quota > 0) {
+        remain.textContent = '剩余怪 ' + d.remaining + '/' + d.quota;
+        remain.classList.toggle('last', d.remaining <= 3);
+      } else {
+        remain.textContent = '剩余怪 ∞';
+        remain.classList.remove('last');
+      }
     }
     var miss = this.root.querySelector('#ts-miss');
     if (miss) {

@@ -176,6 +176,16 @@
     return pool.slice(0, maxSize);
   }
 
+  // v13：每关的怪数配额。用户要求「每个关卡都要有剩余怪数」，
+  // 所以闯关模式改成有限怪数：清完即通关；每日/无尽仍无限刷。
+  // 第 1 章第 1 关 14 只，逐关 +2、逐章 +3，困难 +2，控制在 30~50 只一局。
+  function levelEnemyQuota(chapterId, levelIndex, difficulty) {
+    var ch = Math.max(1, chapterId || 1), lv = Math.max(0, levelIndex || 0);
+    var diff = (difficulty && difficulty.key) || 'normal';
+    var mod = diff === 'easy' ? -2 : (diff === 'hard' ? 2 : 0);
+    return Math.max(10, 12 + ch * 2 + lv * 2 + mod);
+  }
+
   // 每日挑战：用日期做种子，生成固定序列
   function dailySeed() {
     var d = new Date();
@@ -208,6 +218,7 @@
     CHAPTERS: CHAPTERS,
     LEVELS_PER_CHAPTER: LEVELS_PER_CHAPTER,
     getCharPool: getCharPool,
+    levelEnemyQuota: levelEnemyQuota,
     dailySeed: dailySeed,
     seededRandom: seededRandom,
     // 全局调参

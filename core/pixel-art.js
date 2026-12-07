@@ -241,6 +241,141 @@
     ], 16)
   ];
 
+  // v13：山海经异兽敌人。比宠物更凶：尖角、獠牙、张开的爪翼；18x18 网格。
+  // 0 鹿蜀(马身虎纹) 1 狸力(猪吻鸟爪) 2 九尾狐 3 毕方(火鸟) 4 饕餮(巨口) 5 烛龙(龙角)
+  var BEAST_ROWS = [
+    P([
+      '..kk..........kk..',
+      '.kAAk........kAAk.',
+      '.kABkk......kkBAk.',
+      '..kABkkkkkkkkBAk..',
+      '..kAAAABBBBAAAAk..',
+      '.kAmmAAAAAAAAmmAk.',
+      '.kAmmAAeAAeAAmmAk.',
+      '.kAAAAwAAwAAAAAAk.',
+      '..kAAAmAAmAAAAAk..',
+      '..kAAAAAAAAAAAAk..',
+      '.kAAaAAmmmmAAaAAk.',
+      '.kAaAaAmAAAmAaAak.',
+      '..kkaaAmmmmAaa kk..'.replace(' ', ''),
+      '....kkaAAAAAakk....',
+      '......kAAkkAAk......',
+      '.....kk....kk.....'.slice(0, 18),
+      '..................',
+      '..................'
+    ], 18),
+    P([
+      '...kk........kk...',
+      '..kAAk......kAAk..',
+      '..kABkk....kkBAk..',
+      '...kABkkkkkkBAk...',
+      '..kAAABBBBBBAAAk..',
+      '.kAAmAAAAAAAAmAAk.',
+      '.kAAmmAAeAAeAAmmAk'.slice(0, 18),
+      '.kAAAmmAAAAmmAAAk.',
+      '.kAAAAAmAAAkAAAAk.',
+      '..kAAAAAAAAAAAAk..',
+      '..kAaAmmmmmmAaAk..',
+      '..kkAAmAAAAmAAkk..',
+      '....kmm.kk.mm k...'.replace(' ', ''),
+      '....kk...mm...kk..',
+      '..........mm......',
+      '..................',
+      '..................',
+      '..................'
+    ], 18),
+    P([
+      '..kk............kk..',
+      '.kAk............kAk.',
+      '.kAAk..........kAAk.',
+      '.kaAAk........kAAak.',
+      '..kaAAk......kAAak..',
+      '...kaAAkkkkkkAAak...',
+      '....kAAAAAAAAAAk....',
+      '...kAAeAAAAAAeAAk...',
+      '..kAAweAAAAAAewAAk..',
+      '..kAAAwAAAAAAwAAAk..',
+      '...kAAAAAAAAAAAAk...',
+      '..kAAaAAAAAAAAaAAk..',
+      '.kAAaaAAAAAAAAaaAAk.',
+      '.kAaaa..AAAA..aaaAk.',
+      '..kkk....kk....kkk..'.slice(0, 18),
+      '..................',
+      '..................',
+      '..................'
+    ], 18),
+    P([
+      '........kk........',
+      '.......kAAk.......',
+      '......kAyyAk......',
+      '.....kAAyyAAk.....',
+      '..kkAAeAAAAeAAkk..',
+      '.kBBAAAwwAAABBk..',
+      'kBBBAAAAAAAAAABBK'.slice(0, 18),
+      'kBaaaBBBBBBaaaBBk'.slice(0, 18),
+      'kBaaaAAAAAAAAaaBk.',
+      '.kBAAaAAAAAAaAAk..',
+      '..kAAAmmmmmmAAk...',
+      '...kAAAAAAAAAAk...',
+      '....kAAAAAAAAk....',
+      '.....kAAAAAAk.....',
+      '......kAAkAAk.....',
+      '......kmm.kk......',
+      '..................',
+      '..................'
+    ], 18),
+    P([
+      '..kk............kk..',
+      '.kAkk..........kkAk.',
+      '.kAAkk........kkAAk.',
+      '..kAAkkkkkkkkkkAAk..',
+      '...kAAAAAAAAAAAAk...',
+      '..kAAeAAAAAAAAeAAk..',
+      '.kAAweewAAAAeewAAk..',
+      '.kAAAwwAAAAAAwwAAAk.',
+      '.kAAAAAAAAAAAAAAAAk.',
+      '.kAAmmmmmmmmmmmmAAk.',
+      '.kAAwwwwwwwwwwwwAAk.',
+      '..kAwwAwwAwwAwwAk...',
+      '...kk.kk.kk.kk.kk...',
+      '..................',
+      '..................',
+      '..................',
+      '..................',
+      '..................'
+    ], 18),
+    P([
+      '..kk............kk..',
+      '.kAAk..........kAAk.',
+      '.kABkk........kkBAk.',
+      '..kAAkkkkkkkkkkAAk..',
+      '...kAAAAAAAAAAAAk...',
+      '..kAAeAAAAAAAAeAAk..',
+      '.kAAweewAAAAeewAAk..',
+      '.kAAAwwAAAAAAwwAAAk.',
+      '..kAAAAAAAAAAAAAAk..',
+      '..kAAmmmmmmmmmmAAk..',
+      '.kAAAAAAAAAAAAAAAAk.',
+      '.kAAaaAAAAAAAAaaAAk.',
+      '..kaa..AAAAAAAA..aak',
+      '...k....AAAA......k.',
+      '........kkkk........',
+      '..................',
+      '..................',
+      '..................'
+    ], 18)
+  ];
+  // 异兽配色：A 主色 / a 暗部 / B 亮部 / e 眼 / m 角爪 / w 牙
+  var BEAST_PAL = [
+    { A: '#e2e8f0', a: '#64748b', B: '#ffffff', e: '#dc2626', m: '#fbbf24', w: '#fef08a' },
+    { A: '#86efac', a: '#166534', B: '#bbf7d0', e: '#f87171', m: '#a16207', w: '#fde68a' },
+    { A: '#c084fc', a: '#6b21a8', B: '#e9d5ff', e: '#facc15', m: '#f0abfc', w: '#ffffff' },
+    { A: '#fb923c', a: '#9a3412', B: '#fed7aa', e: '#fef08a', m: '#dc2626', w: '#fde047' },
+    { A: '#f87171', a: '#7f1d1d', B: '#fca5a5', e: '#facc15', m: '#fbbf24', w: '#ffffff' },
+    { A: '#60a5fa', a: '#1e3a8a', B: '#bfdbfe', e: '#fde047', m: '#fbbf24', w: '#ffffff' }
+  ];
+  var BEAST_NAMES = ['鹿蜀', '狸力', '九尾狐', '毕方', '饕餮', '烛龙'];
+
   var PET_COLOR = ['#c3cbd8', '#4ade80', '#60a5fa', '#c084fc', '#fbbf24', '#ff5a5a'];
   var PET_DARK  = ['#4b5563', '#166534', '#1e40af', '#6b21a8', '#92400e', '#991b1b'];
   var PET_LIGHT = ['#f1f5f9', '#bbf7d0', '#bfdbfe', '#e9d5ff', '#fef08a', '#fecaca'];
@@ -304,7 +439,8 @@
       : kind === 'foeSeq' ? FOE_SEQ
       : kind === 'foeBoss' ? FOE_BOSS
       : kind === 'pet' ? PET_ROWS[Math.max(0, Math.min(5, (opt.q || 0) | 0))]
-      : FOE_C;
+      : (/^beast\d+$/.test(kind) ? BEAST_ROWS[Math.max(0, Math.min(5, parseInt(kind.slice(5), 10) || 0))]
+        : null) || FOE_C;
     ctx.save();
     if (opt.alpha !== undefined) ctx.globalAlpha = opt.alpha;
     if (opt.flash) {
@@ -335,6 +471,73 @@
     });
   }
 
+  // v13：异兽绘制。act=0 待机 / 1 蓄力 / 2 攻击，按动作替换色位做「亮起来」的帧。
+  // 攻击帧额外画张开的爪翼/獠牙像素，保证每只怪的攻击动作都不一样。
+  function drawBeast(ctx, idx, cx, cy, scale, t, opt) {
+    opt = opt || {};
+    idx = Math.max(0, Math.min(BEAST_ROWS.length - 1, idx | 0));
+    var rows = BEAST_ROWS[idx];
+    var base = BEAST_PAL[idx];
+    var pal = { A: base.A, a: base.a, B: base.B, e: base.e, m: base.m, w: base.w };
+    var act = opt.act || 0;
+    if (opt.flash) { pal.A = pal.B = pal.w = '#ffffff'; pal.a = '#fecaca'; }
+    else if (act === 2) {
+      // 攻击瞬间全身提亮一档，眼睛变白，獠牙闪金
+      pal.a = base.B; pal.A = base.B; pal.e = '#ffffff'; pal.m = '#fde047';
+    } else if (act === 1) {
+      pal.a = base.m; pal.e = '#fef08a';
+    }
+    var breathe = 1 + Math.sin((t || 0) * 3.6 + idx) * 0.045;
+    var shakeX = act === 2 ? Math.sin((t || 0) * 55) * 1.6 : 0;
+    draw(ctx, 'beast' + idx, cx + shakeX, cy, scale * breathe, {
+      alpha: opt.alpha, palette: pal, flash: false
+    });
+    // 攻击姿态的像素特效：按异兽不同画法（尖角冲撞 / 利爪横扫 / 狐火 / 火焰 / 咬击 / 电光）
+    if (act > 0 && !opt.flash) drawBeastAttack(ctx, idx, cx, cy, scale, t, act);
+  }
+
+  function drawBeastAttack(ctx, idx, cx, cy, s, t, act) {
+    ctx.save();
+    var pulse = act === 2 ? 1 : 0.45 + Math.sin(t * 14) * 0.2;
+    ctx.globalAlpha = pulse;
+    if (idx === 0) { // 鹿蜀：低头冲撞，前方两道白色速度线
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(cx - s * 3, cy - s * 2, s * 2.4, Math.max(1, s * 0.22));
+      ctx.fillRect(cx - s * 3.4, cy + s * 1.2, s * 2.2, Math.max(1, s * 0.18));
+    } else if (idx === 1) { // 狸力：地面震击，三道土黄弧线
+      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = Math.max(1, s * 0.2);
+      for (var i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.arc(cx + i * s * 3, cy + s * 5, s * 1.8, Math.PI * 0.15, Math.PI * 0.85);
+        ctx.stroke();
+      }
+    } else if (idx === 2) { // 九尾狐：狐火三连星
+      ctx.fillStyle = '#e9d5ff';
+      for (var f = -1; f <= 1; f++) {
+        var fx = cx + f * s * 4, fy = cy + s * 6 + Math.sin(t * 9 + f) * s;
+        ctx.fillRect(Math.round(fx - s * 0.5), Math.round(fy - s * 0.5), s, s);
+      }
+    } else if (idx === 3) { // 毕方：向下喷火柱
+      ctx.fillStyle = '#fb923c';
+      for (var h = 0; h < 5; h++) {
+        ctx.fillRect(Math.round(cx - s * (1.6 - h * 0.25)), Math.round(cy + s * (4 + h)),
+          Math.round(s * (3.2 - h * 0.5)), Math.max(1, Math.round(s * 0.7)));
+      }
+    } else if (idx === 4) { // 饕餮：大嘴咬合，上下獠牙
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(Math.round(cx - s * 3), Math.round(cy + s * 3), Math.round(s * 6), Math.max(1, Math.round(s * 0.5)));
+      ctx.fillRect(Math.round(cx - s * 2), Math.round(cy + s * 4), Math.round(s), Math.round(s * 1.2));
+      ctx.fillRect(Math.round(cx + s), Math.round(cy + s * 4), Math.round(s), Math.round(s * 1.2));
+    } else { // 烛龙：雷电弧光
+      ctx.strokeStyle = '#fde047'; ctx.lineWidth = Math.max(1, s * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 4, cy - s * 3); ctx.lineTo(cx - s, cy - s * 5);
+      ctx.lineTo(cx + s, cy - s * 2); ctx.lineTo(cx + s * 4, cy - s * 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // 像素尾焰：随帧数变化的 3 帧动画，画在战机下方
   function flame(ctx, cx, cy, t, color) {
     var f = Math.floor(t * 18) % 3;
@@ -349,8 +552,11 @@
 
   TS.PixelArt = {
     draw: draw, flame: flame, drawPet: drawPet, petPalette: petPalette,
+    drawBeast: drawBeast, beastPalette: function (i) { return BEAST_PAL[i] || BEAST_PAL[0]; },
+    beastName: function (i) { return BEAST_NAMES[i] || BEAST_NAMES[0]; },
     PAL: PAL, SHIP: SHIP, FOE_A: FOE_A, FOE_B: FOE_B, FOE_C: FOE_C,
-    FOE_SEQ: FOE_SEQ, FOE_BOSS: FOE_BOSS, PET_ROWS: PET_ROWS,
+    FOE_SEQ: FOE_SEQ, FOE_BOSS: FOE_BOSS, BEAST_ROWS: BEAST_ROWS,
+    BEAST_NAMES: BEAST_NAMES, PET_ROWS: PET_ROWS,
     PET_COLOR: PET_COLOR, PET_DARK: PET_DARK, PET_LIGHT: PET_LIGHT
   };
 })(typeof window !== 'undefined' ? window : (typeof GameGlobal !== 'undefined' ? GameGlobal : this));
