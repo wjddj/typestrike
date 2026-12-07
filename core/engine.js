@@ -257,7 +257,7 @@
       var rows = Math.ceil(this.chars.length / cols);
       var startX = x - (cols * cell) / 2 + cell / 2;
       var startY = y - (rows * cell) / 2 + cell / 2;
-      // v12：连续数字怪 / Boss 先画像素机身，格位退成机身上的装甲板
+      // v14：连续数字怪 / Boss 只画像素机身，不再在怪身上画任何黄色格位框
       var half = cell * 0.42;
       var fy = startY - half - 8;
       var fw = cols * cell + 16 - cell * 0.16;
@@ -275,12 +275,11 @@
           alpha: 0.98
         });
       } else {
-        ctx.strokeStyle = flash ? '#fff' : (this.kind === 'boss' ? '#ff5a5a' : '#fde047');
-        ctx.lineWidth = 2;
-        ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 12;
+        // v14：无像素模块时也只用暗底轮廓，不再画黄框
+        ctx.fillStyle = flash ? 'rgba(255,255,255,0.85)' : 'rgba(10,15,35,0.62)';
         ctx.beginPath();
-        ctx.rect(startX - half - 8, fy, fw, rows * cell + 16 - cell * 0.16);
-        ctx.stroke(); ctx.shadowBlur = 0;
+        ctx.ellipse(x, y, cols * cell * 0.42, rows * cell * 0.42, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
       // Boss 外层光环保留，像素机身外面再多一层压迫感
       if (this.kind === 'boss') {
@@ -291,27 +290,7 @@
         ctx.arc(x, y, Math.max(cols, rows) * cell * 0.62, 0, Math.PI * 2);
         ctx.stroke(); ctx.shadowBlur = 0;
       }
-      for (var ci = 0; ci < this.chars.length; ci++) {
-        var col = ci % cols, row = Math.floor(ci / cols);
-        var cx = startX + col * cell, cy = startY + row * cell;
-        // 序列进度：已打过的块变暗，当前要求块高亮
-        var done = this.sequence && row * cols + col < this.seqIndex;
-        var cur = this.sequence && row * cols + col === this.seqIndex;
-        ctx.fillStyle = flash ? '#fff' : (done ? 'rgba(74,222,128,0.22)' : 'rgba(10,15,35,0.52)');
-        ctx.strokeStyle = flash ? '#fff' : (cur ? '#fde047' : this.color);
-        ctx.lineWidth = cur ? 2.5 : 1.5;
-        if (cur) { ctx.shadowColor = '#fde047'; ctx.shadowBlur = 12; }
-        ctx.beginPath();
-        ctx.rect(cx - cell * 0.42, cy - cell * 0.42, cell * 0.84, cell * 0.84);
-        ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
-        // v11：当前要输入的块用黄色小方点标记顺序，不再写字符本身
-        if (cur && !flash) {
-          ctx.fillStyle = '#fde047';
-          ctx.shadowColor = '#fde047'; ctx.shadowBlur = 10;
-          ctx.fillRect(cx - 3, cy - 3, 6, 6);
-          ctx.shadowBlur = 0;
-        }
-      }
+      // v14：删掉原来的整组格位框 / 当前输入位黄点，进度只在机下目标栏显示
       this._drawHpBar(ctx, x, fy - 10, fw, flash);
       ctx.restore();
       return;

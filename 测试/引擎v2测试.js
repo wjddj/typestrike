@@ -708,6 +708,21 @@ try {
   v13d.ctx.setLineDash = origDash;
   eq('底部虚线已移除', dashed, 0);
 
+  console.log('== v14 怪身无黄框 ==');
+  const v14 = newEngine();
+  v14.start({ difficulty: TS.config.DIFFICULTY.easy, charPool: ['1', '2'] });
+  v14.enemies = []; v14._spawnEnemy();
+  const v14seq = v14.enemies[0];
+  v14seq.kind = 'sequence'; v14seq.sequence = ['1', '2', '1']; v14seq.chars = v14seq.sequence.slice();
+  v14seq.seqIndex = 1;
+  let strokes = 0;
+  const origStroke = v14.ctx.stroke;
+  v14.ctx.stroke = function () { strokes++; };
+  v14seq.draw(v14.ctx);
+  v14.ctx.stroke = origStroke;
+  ok('序列怪身上不再画黄色格位框', strokes === 0);
+  ok('机下目标栏仍显示序列进度', v14seq.seqIndex === 1);
+
 } catch (err) {
   fail++;
   console.log('EXCEPTION: ' + err.message + '\n' + err.stack);
