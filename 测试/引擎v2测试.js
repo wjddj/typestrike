@@ -660,9 +660,15 @@ try {
   const origPetDraw = PA.drawPet;
   PA.drawPet = function () { petDraws++; };
   vpet.battlePets = [{ q: 2 }, { q: 5 }];
+  // v16：像素宠本体被 stub 掉后，若仍在身外画圆环，arc 会被调用；无光圈应为 0
+  let petArcs = 0;
+  const origPetArc = vpet.ctx.arc;
+  vpet.ctx.arc = function () { petArcs++; };
   vpet._drawBattlePets(vpet.ctx);
+  vpet.ctx.arc = origPetArc;
   PA.drawPet = origPetDraw;
   eq('出战宠物走像素绘制', petDraws, 2);
+  eq('宠物身外不再画光圈', petArcs, 0);
 
   console.log('== v13 异兽 / 关卡剩余怪数 / 爆出音效 ==');
   ok('六只山海经异兽像素图案齐全', PA.BEAST_ROWS.length === 6 &&

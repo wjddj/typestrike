@@ -902,12 +902,7 @@
   MiniApp.prototype._drawPetIcon = function (ctx, x, y, s, q) {
     var c = PET_Q[q] || PET_Q[0];
     ctx.save();
-    var g = ctx.createRadialGradient(x, y, 1, x, y, s * 0.55);
-    g.addColorStop(0, c);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = 0.3; ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, s * 0.55, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1;
+    // v16：图标外不再画径向光晕，与战斗场景一致，只留像素本体
     // v12：与战斗场景同一套 16x16 像素灵兽，不再用矢量圆脸
     if (TS.PixelArt && TS.PixelArt.drawPet) {
       TS.PixelArt.drawPet(ctx, q, x, y, s / 16 * 0.92, Date.now() / 1000);

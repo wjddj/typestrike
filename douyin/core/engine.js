@@ -2184,7 +2184,7 @@
     ctx.restore();
   };
 
-  // v8：出战宠物显示在玩家两侧，随玩家移动、上下浮动，带品质色光环与能量粒子
+  // v8：出战宠物显示在玩家两侧，随玩家移动、上下浮动
   // 纯表现层：宠物的属性加成已在 Growth 里算进 charStats，这里不重复加伤害。
   var PET_COLOR = ['#c3cbd8', '#4ade80', '#60a5fa', '#c084fc', '#fbbf24', '#ff5a5a'];
   Engine.prototype._drawBattlePets = function (ctx) {
@@ -2200,12 +2200,7 @@
       ctx.save();
       ctx.translate(px, py);
       if (self.player.invincible > 0 && Math.floor(self.time * 12) % 2 === 0) ctx.globalAlpha = 0.45;
-      // v12：能量光环退到身后，宠物本体换成 16x16 像素山海经灵兽
-      var pulse = 0.7 + Math.sin(self.time * 5 + i) * 0.16;
-      ctx.globalAlpha *= pulse;
-      ctx.strokeStyle = c; ctx.lineWidth = 1.2; ctx.shadowColor = c; ctx.shadowBlur = 10;
-      ctx.beginPath(); ctx.arc(0, 2, 17, 0, Math.PI * 2); ctx.stroke();
-      ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+      // v16：宠物身外不再画光圈/能量点/连携线，只留像素本体，画面更干净（用户要求）
       if (TS.PixelArt && TS.PixelArt.drawPet) {
         TS.PixelArt.drawPet(ctx, q, 0, 2, 1.55, self.time + i);
       } else {
@@ -2213,18 +2208,6 @@
         ctx.fillStyle = c;
         ctx.beginPath(); ctx.arc(0, 3, 10, 0, Math.PI * 2); ctx.fill();
       }
-      // 像素光点：贴身两颗，跟随呼吸闪烁
-      ctx.fillStyle = '#fff7cc';
-      for (var pi = 0; pi < 2; pi++) {
-        var pa = self.time * 2.2 + pi * 2.4 + i;
-        ctx.globalAlpha = 0.35 + Math.sin(pa * 2) * 0.25;
-        ctx.fillRect(Math.cos(pa) * 17 - 1, 2 + Math.sin(pa) * 15 - 1, 2, 2);
-      }
-      ctx.globalAlpha = 1;
-      // 与玩家的连携线
-      ctx.globalAlpha = 0.22 + Math.sin(self.time * 4 + i) * 0.08;
-      ctx.strokeStyle = c; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(-side * 16, -6); ctx.lineTo(-side * 34, -4); ctx.stroke();
       ctx.restore();
     });
   };
